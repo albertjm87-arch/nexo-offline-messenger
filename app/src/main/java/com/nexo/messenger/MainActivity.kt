@@ -64,10 +64,15 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun NexoApp() {
+    val context = LocalContext.current
+
     var selectedTab by remember { mutableStateOf("Chats") }
     var selectedChat by remember { mutableStateOf<Chat?>(null) }
     var search by remember { mutableStateOf("") }
-    var showAddContact by remember { mutableStateOf(false) }
+    var pendingPhoneContact by remember { mutableStateOf<NexoContact?>(null) }
+
+    val contacts = remember { mutableStateListOf<NexoContact>() }
+    val phoneContacts = remember { mutableStateListOf<NexoContact>() }
 
     val chats = remember {
         mutableStateListOf(
@@ -80,6 +85,79 @@ fun NexoApp() {
     }
 
     val messages = remember { mutableStateListOf<String>() }
+
+    fun refreshContacts() {
+        contacts.clear()
+        contacts.addAll(ContactsManager.getSavedContacts(context))
+    }
+
+    fun refreshPhoneContacts() {
+        phoneContacts.clear()
+        phoneContacts.addAll(ContactsManager.readPhoneContacts(context))
+    }
+
+    fun savePendingPhoneContact() {
+        val contact = pendingPhoneContact ?: return
+        val saved = ContactsManager.saveInPhone(
+            context,
+            contact.name,
+            contact.phone
+        )
+        Toast.makeText(
+            context,
+            if (saved) "Contacto guardado en la agenda del teléfono."
+            else "No se pudo guardar en la agenda. Comprueba los permisos.",
+            Toast.LENGTH_LONG
+        ).show()
+        pendingPhoneContact = null
+    }
+
+    val writePermissionLauncher =
+        rememberLauncherForActivityResult(
+            ActivityResultContracts.RequestPermission()
+        ) { granted ->
+            if (granted) {
+                savePendingPhoneContact()
+            } else {
+                pendingPhoneContact = null
+                Toast.makeText(
+                    context,
+                    "El contacto quedó guardado en NEXO, pero no en la agenda.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+
+    val readPermissionLauncher =
+        rememberLauncherForActivityResult(
+            ActivityResultContracts.RequestPermission()
+        ) { granted ->
+            if (granted) {
+                refreshPhoneContacts()
+                val pending = pendingPhoneContact
+                if (pending != null) {
+                    if (ContactsManager.hasWritePermission(context)) {
+                        savePendingPhoneContact()
+                    } else {
+                        writePermissionLauncher.launch(Manifest.permission.WRITE_CONTACTS)
+                    }
+                }
+            } else {
+                pendingPhoneContact = null
+                Toast.makeText(
+                    context,
+                    "No se concedió acceso a la agenda. Puedes seguir usando NEXO.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+
+    LaunchedEffect(Unit) {
+        refreshContacts()
+        if (ContactsManager.hasReadPermission(context)) {
+            refreshPhoneContacts()
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -96,7 +174,8 @@ fun NexoApp() {
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             if (selectedChat == null) {
-                when (selectedTab) {
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    when (selectedTab) {
                     "Chats" -> {
                         ChatHome(
                             chats = chats,
@@ -106,26 +185,104 @@ fun NexoApp() {
                                 selectedChat = it
                                 messages.clear()
                                 messages.add("¡Hola! Bienvenido a NEXO 👋")
-                                messages.add("Esta conversación está lista para conectarse.")
+                                messages.add("Esta conversación es local. La conexión entre dispositivos aún no está implementada.")
                             },
-                            onAddContact = { showAddContact = true }
+                            onAddContact = { selectedTab = "Contactos" }
                         )
                     }
-                    "Contactos" -> SimplePage(
-                        "Contactos",
-                        "Personas con las que podrás comunicarte directamente."
-                    )
+
+                    "Contactos" -> {
+                        ContactsScreen(
+                            contacts = contacts,
+                            phoneContacts = phoneContacts,
+                            hasReadPermission = ContactsManager.hasReadPermission(context),
+                            onRequestPhoneContacts = {
+                                if (ContactsManager.hasReadPermission(context)) {
+                                    refreshPhoneContacts()
+                                } else {
+                                    readPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                                }
+                            },
+                            onImportContact = { contact ->
+                                try {
+                                    ContactsManager.saveInNexo(
+                                        context,
+                                        contact.name,
+                                        contact.phone
+                                    )
+                                    refreshContacts()
+                                    Toast.makeText(
+                                        context,
+                                        "Contacto importado o ya existente en NEXO.",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                } catch (error: Exception) {
+                                    Toast.makeText(
+                                        context,
+                                        error.message ?: "No se pudo importar el contacto.",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            },
+                            onAddContact = { name, phone, alsoSaveInPhone ->
+                                try {
+                                    val saved = ContactsManager.saveInNexo(
+                                        context,
+                                        name,
+                                        phone
+                                    )
+                                    refreshContacts()
+                                    Toast.makeText(
+                                        context,
+                                        "Contacto guardado en NEXO.",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+
+                                    if (alsoSaveInPhone) {
+                                        pendingPhoneContact = saved
+                                        when {
+                                            !ContactsManager.hasReadPermission(context) ->
+                                                readPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+
+                                            !ContactsManager.hasWritePermission(context) ->
+                                                writePermissionLauncher.launch(Manifest.permission.WRITE_CONTACTS)
+
+                                            else -> savePendingPhoneContact()
+                                        }
+                                    }
+                                } catch (error: Exception) {
+                                    Toast.makeText(
+                                        context,
+                                        error.message ?: "No se pudo guardar el contacto.",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            },
+                            onSelectContact = { contact ->
+                                selectedChat = Chat(
+                                    contact.name,
+                                    "Contacto de NEXO",
+                                    "",
+                                    contact.name.firstOrNull()?.uppercase() ?: "N"
+                                )
+                                messages.clear()
+                                messages.add("Contacto seleccionado: ${contact.name}")
+                                messages.add("La comunicación entre dispositivos todavía no está implementada.")
+                            }
+                        )
+                    }
+
                     "Conexiones" -> SimplePage(
                         "Dispositivos cercanos",
                         "Bluetooth BLE y Wi-Fi Direct\n\nLos servicios de conexión se implementarán en la siguiente etapa."
                     )
+
                     else -> SimplePage(
                         "Tu perfil",
                         "NEXO • Red privada sin internet"
                     )
                 }
-
-                Spacer(modifier = Modifier.weight(1f))
+                }
                 BottomNavigation(
                     selected = selectedTab,
                     onSelect = { selectedTab = it }
