@@ -299,6 +299,8 @@ fun NexoApp() {
                         "Bluetooth BLE y Wi-Fi Direct\n\nLos servicios de conexión se implementarán en la siguiente etapa."
                     )
 
+                    "Ajustes" -> SettingsScreen()
+
                     else -> SimplePage(
                         "Tu perfil",
                         "NEXO • Red privada sin internet"
@@ -637,7 +639,8 @@ fun BottomNavigation(selected: String, onSelect: (String) -> Unit) {
         "Chats" to "◉",
         "Contactos" to "♙",
         "Conexiones" to "⌁",
-        "Perfil" to "◎"
+        "Perfil" to "◎",
+        "Ajustes" to "⚙"
     )
 
     Row(
@@ -657,7 +660,7 @@ fun BottomNavigation(selected: String, onSelect: (String) -> Unit) {
             Column(
                 modifier = Modifier
                     .clickable { onSelect(name) }
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                    .padding(horizontal = 5.dp, vertical = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(symbol, color = if (selected == name) Cyan else Muted, fontSize = 21.sp)
