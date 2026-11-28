@@ -27,6 +27,8 @@ fun ContactsScreen(
     contacts: List<NexoContact>,
     phoneContacts: List<NexoContact>,
     hasReadPermission: Boolean,
+    contactsLoadError: String?,
+    phoneContactsLoadError: String?,
     onRequestPhoneContacts: () -> Unit,
     onImportContact: (NexoContact) -> Unit,
     onAddContact: (String, String, Boolean) -> Unit,
@@ -133,28 +135,47 @@ fun ContactsScreen(
 
         Spacer(Modifier.height(12.dp))
 
-        if (filteredContacts.isEmpty()) {
-            GlassPanel(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp)
-            ) {
-                Text(
-                    if (contacts.isEmpty()) {
-                        "Todavía no tienes contactos guardados. Agrega uno o importa contactos de tu teléfono."
-                    } else {
-                        "No se encontraron contactos."
-                    },
-                    color = ContactsMuted,
-                    fontSize = 14.sp,
-                    modifier = Modifier.padding(18.dp)
-                )
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(bottom = 20.dp)
+        ) {
+            if (contactsLoadError != null) {
+                item(key = "contacts-load-error") {
+                    GlassPanel(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        tint = Color(0xFF713B42)
+                    ) {
+                        Text(
+                            "No se pudieron leer los contactos guardados. Tus datos existentes se han conservado.",
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            modifier = Modifier.padding(18.dp)
+                        )
+                    }
+                }
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(bottom = 20.dp)
-            ) {
+
+            if (filteredContacts.isEmpty() && contactsLoadError == null) {
+                item(key = "empty-contacts") {
+                    GlassPanel(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp)
+                    ) {
+                        Text(
+                            if (contacts.isEmpty()) {
+                                "Todavía no tienes contactos guardados. Agrega uno o importa contactos de tu teléfono."
+                            } else {
+                                "No se encontraron contactos."
+                            },
+                            color = ContactsMuted,
+                            fontSize = 14.sp,
+                            modifier = Modifier.padding(18.dp)
+                        )
+                    }
+                }
+            } else {
                 items(filteredContacts, key = { it.id }) { contact ->
                     ContactItem(
                         contact = contact,
@@ -179,6 +200,7 @@ fun ContactsScreen(
         PhoneContactsDialog(
             contacts = phoneContacts,
             hasReadPermission = hasReadPermission,
+            phoneContactsLoadError = phoneContactsLoadError,
             onDismiss = { showPhoneContacts = false },
             onRequestPermission = onRequestPhoneContacts,
             onImport = onImportContact
@@ -296,43 +318,81 @@ private fun AddContactDialog(
 private fun PhoneContactsDialog(
     contacts: List<NexoContact>,
     hasReadPermission: Boolean,
+    phoneContactsLoadError: String?,
     onDismiss: () -> Unit,
     onRequestPermission: () -> Unit,
     onImport: (NexoContact) -> Unit
 ) {
+    var search by remember { mutableStateOf("") }
+
+    val filteredContacts = contacts.filter {
+        it.name.contains(search, ignoreCase = true) ||
+            it.phone.contains(search, ignoreCase = true)
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Agenda del teléfono") },
         text = {
-            when {
-                !hasReadPermission -> {
-                    Text("NEXO necesita permiso para consultar los contactos de tu teléfono.")
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (hasReadPermission && phoneContactsLoadError == null) {
+                    OutlinedTextField(
+                        value = search,
+                        onValueChange = { search = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        placeholder = {
+                            Text("Buscar por nombre o teléfono")
+                        },
+                        shape = RoundedCornerShape(18.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = ContactsWhite,
+                            unfocusedTextColor = ContactsWhite,
+                            focusedBorderColor = ContactsCyan,
+                            unfocusedBorderColor = ContactsLine,
+                            cursorColor = ContactsCyan
+                        )
+                    )
                 }
-                contacts.isEmpty() -> {
-                    Text("No se encontraron contactos con número de teléfono.")
-                }
-                else -> {
-                    LazyColumn(
-                        modifier = Modifier.heightIn(max = 380.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        items(contacts, key = { it.id + it.phone }) { contact ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onImport(contact) }
-                                    .padding(vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(contact.name, fontWeight = FontWeight.Bold)
-                                    Text(
-                                        contact.phone,
-                                        color = ContactsMuted,
-                                        fontSize = 12.sp
-                                    )
+
+                when {
+                    !hasReadPermission -> {
+                        Text("NEXO necesita permiso para consultar los contactos de tu teléfono.")
+                    }
+                    phoneContactsLoadError != null -> {
+                        Text(
+                            "No se pudo consultar la agenda. Comprueba el permiso e inténtalo de nuevo."
+                        )
+                    }
+                    contacts.isEmpty() -> {
+                        Text("No se encontraron contactos con número de teléfono.")
+                    }
+                    filteredContacts.isEmpty() -> {
+                        Text("No se encontraron contactos que coincidan con la búsqueda.")
+                    }
+                    else -> {
+                        LazyColumn(
+                            modifier = Modifier.heightIn(max = 380.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(filteredContacts, key = { it.id + it.phone }) { contact ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onImport(contact) }
+                                        .padding(vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(contact.name, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            contact.phone,
+                                            color = ContactsMuted,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                    Text("＋", color = ContactsCyan, fontSize = 22.sp)
                                 }
-                                Text("＋", color = ContactsCyan, fontSize = 22.sp)
                             }
                         }
                     }
@@ -343,6 +403,10 @@ private fun PhoneContactsDialog(
             if (!hasReadPermission) {
                 TextButton(onClick = onRequestPermission) {
                     Text("Dar permiso")
+                }
+            } else if (phoneContactsLoadError != null) {
+                TextButton(onClick = onRequestPermission) {
+                    Text("Reintentar")
                 }
             }
             TextButton(onClick = onDismiss) {

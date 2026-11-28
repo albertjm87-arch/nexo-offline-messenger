@@ -30,25 +30,36 @@ object ContactsManager {
             PackageManager.PERMISSION_GRANTED
 
     fun getSavedContacts(context: Context): List<NexoContact> {
-        val json = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(KEY_CONTACTS, "[]") ?: "[]"
+        return readSavedContactsStrict(context)
+    }
 
-        return try {
-            val array = JSONArray(json)
-            buildList {
-                for (i in 0 until array.length()) {
-                    val item = array.optJSONObject(i) ?: continue
-                    val id = item.optString("id").takeIf { it.isNotBlank() } ?: continue
-                    val name = item.optString("name").trim()
-                    val phone = item.optString("phone").trim()
-                    if (name.isNotBlank() && phone.isNotBlank()) {
-                        add(NexoContact(id, name, phone))
-                    }
-                }
-            }.distinctBy { normalizePhone(it.phone) }
-        } catch (_: Exception) {
-            emptyList()
+    private fun readSavedContactsStrict(context: Context): List<NexoContact> {
+        val preferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val json = preferences.getString(KEY_CONTACTS, null) ?: return emptyList()
+        val array = JSONArray(json)
+        val contacts = mutableListOf<NexoContact>()
+        val seenPhones = mutableSetOf<String>()
+
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i)
+                ?: error("Los contactos guardados contienen un registro inválido.")
+
+            val id = item.optString("id").trim()
+            val name = item.optString("name").trim()
+            val phone = item.optString("phone").trim()
+
+            if (id.isBlank() || name.isBlank() || phone.isBlank()) {
+                error("Los contactos guardados contienen datos incompletos.")
+            }
+
+            if (!seenPhones.add(normalizePhone(phone))) {
+                error("Los contactos guardados contienen números duplicados. No se modificarán.")
+            }
+
+            contacts.add(NexoContact(id, name, phone))
         }
+
+        return contacts
     }
 
     fun saveInNexo(context: Context, name: String, phone: String): NexoContact {
@@ -61,7 +72,7 @@ object ContactsManager {
         }
 
         synchronized(lock) {
-            val contacts = getSavedContacts(context).toMutableList()
+            val contacts = readSavedContactsStrict(context).toMutableList()
             val normalized = normalizePhone(cleanPhone)
             contacts.firstOrNull { normalizePhone(it.phone) == normalized }?.let {
                 return it
@@ -75,47 +86,50 @@ object ContactsManager {
     }
 
     fun readPhoneContacts(context: Context): List<NexoContact> {
-        if (!hasReadPermission(context)) return emptyList()
+        if (!hasReadPermission(context)) {
+            throw SecurityException("No hay permiso para consultar la agenda del teléfono.")
+        }
 
-        val result = mutableListOf<NexoContact>()
         val projection = arrayOf(
             ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
             ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
             ContactsContract.CommonDataKinds.Phone.NUMBER
         )
 
-        return try {
-            context.contentResolver.query(
-                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                projection,
-                null,
-                null,
-                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC"
-            )?.use { cursor ->
-                val idColumn = cursor.getColumnIndexOrThrow(
-                    ContactsContract.CommonDataKinds.Phone.CONTACT_ID
-                )
-                val nameColumn = cursor.getColumnIndexOrThrow(
-                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME
-                )
-                val phoneColumn = cursor.getColumnIndexOrThrow(
-                    ContactsContract.CommonDataKinds.Phone.NUMBER
-                )
+        val cursor = context.contentResolver.query(
+            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            projection,
+            null,
+            null,
+            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC"
+        ) ?: throw IllegalStateException(
+            "Android no pudo consultar la agenda del teléfono."
+        )
 
-                while (cursor.moveToNext()) {
-                    val id = cursor.getString(idColumn) ?: continue
-                    val name = cursor.getString(nameColumn)?.trim()
-                        ?.takeIf { it.isNotBlank() } ?: "Sin nombre"
-                    val phone = cursor.getString(phoneColumn)?.trim()
-                        ?.takeIf { it.isNotBlank() } ?: continue
-                    result.add(NexoContact(id, name, phone))
-                }
+        return cursor.use {
+            val result = mutableListOf<NexoContact>()
+
+            val idColumn = it.getColumnIndexOrThrow(
+                ContactsContract.CommonDataKinds.Phone.CONTACT_ID
+            )
+            val nameColumn = it.getColumnIndexOrThrow(
+                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME
+            )
+            val phoneColumn = it.getColumnIndexOrThrow(
+                ContactsContract.CommonDataKinds.Phone.NUMBER
+            )
+
+            while (it.moveToNext()) {
+                val id = it.getString(idColumn) ?: continue
+                val name = it.getString(nameColumn)?.trim()
+                    ?.takeIf { value -> value.isNotBlank() } ?: "Sin nombre"
+                val phone = it.getString(phoneColumn)?.trim()
+                    ?.takeIf { value -> value.isNotBlank() } ?: continue
+
+                result.add(NexoContact(id, name, phone))
             }
-            result.distinctBy { normalizePhone(it.phone) }
-        } catch (_: SecurityException) {
-            emptyList()
-        } catch (_: Exception) {
-            emptyList()
+
+            result.distinctBy { contact -> normalizePhone(contact.phone) }
         }
     }
 

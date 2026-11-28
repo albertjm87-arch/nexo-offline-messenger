@@ -70,9 +70,14 @@ fun NexoApp() {
     var selectedChat by remember { mutableStateOf<Chat?>(null) }
     var search by remember { mutableStateOf("") }
     var pendingPhoneContact by remember { mutableStateOf<NexoContact?>(null) }
+    var contactsLoadError by remember { mutableStateOf<String?>(null) }
 
     val contacts = remember { mutableStateListOf<NexoContact>() }
     val phoneContacts = remember { mutableStateListOf<NexoContact>() }
+    var phoneContactsLoadError by remember { mutableStateOf<String?>(null) }
+    var hasReadContactsPermission by remember {
+        mutableStateOf(ContactsManager.hasReadPermission(context))
+    }
 
     val chats = remember {
         mutableStateListOf(
@@ -87,13 +92,27 @@ fun NexoApp() {
     val messages = remember { mutableStateListOf<String>() }
 
     fun refreshContacts() {
-        contacts.clear()
-        contacts.addAll(ContactsManager.getSavedContacts(context))
+        try {
+            val loadedContacts = ContactsManager.getSavedContacts(context)
+            contacts.clear()
+            contacts.addAll(loadedContacts)
+            contactsLoadError = null
+        } catch (error: Exception) {
+            contactsLoadError = error.message
+                ?: "No se pudieron leer los contactos guardados."
+        }
     }
 
     fun refreshPhoneContacts() {
-        phoneContacts.clear()
-        phoneContacts.addAll(ContactsManager.readPhoneContacts(context))
+        try {
+            val loadedContacts = ContactsManager.readPhoneContacts(context)
+            phoneContacts.clear()
+            phoneContacts.addAll(loadedContacts)
+            phoneContactsLoadError = null
+        } catch (error: Exception) {
+            phoneContactsLoadError = error.message
+                ?: "No se pudo consultar la agenda del teléfono."
+        }
     }
 
     fun savePendingPhoneContact() {
@@ -132,6 +151,7 @@ fun NexoApp() {
         rememberLauncherForActivityResult(
             ActivityResultContracts.RequestPermission()
         ) { granted ->
+            hasReadContactsPermission = granted
             if (granted) {
                 refreshPhoneContacts()
                 val pending = pendingPhoneContact
@@ -195,7 +215,9 @@ fun NexoApp() {
                         ContactsScreen(
                             contacts = contacts,
                             phoneContacts = phoneContacts,
-                            hasReadPermission = ContactsManager.hasReadPermission(context),
+                            hasReadPermission = hasReadContactsPermission,
+                            contactsLoadError = contactsLoadError,
+                            phoneContactsLoadError = phoneContactsLoadError,
                             onRequestPhoneContacts = {
                                 if (ContactsManager.hasReadPermission(context)) {
                                     refreshPhoneContacts()
