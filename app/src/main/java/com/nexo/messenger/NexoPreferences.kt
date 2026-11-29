@@ -1,19 +1,40 @@
 package com.nexo.messenger
 
 import android.content.Context
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 
 object NexoPreferences {
     private const val PREFS_NAME = "nexo_preferences"
+
     private const val KEY_APPEARANCE_MODE = "appearance_mode"
+    private const val KEY_THEME_BACKGROUND = "theme_background"
+    private const val KEY_THEME_SURFACE = "theme_surface"
+    private const val KEY_THEME_PRIMARY = "theme_primary"
+    private const val KEY_THEME_TEXT = "theme_text"
+    private const val KEY_THEME_MUTED_TEXT = "theme_muted_text"
+    private const val KEY_THEME_GLASS_LINE = "theme_glass_line"
+    private const val KEY_THEME_ACCENT = "theme_accent"
 
     const val ORIGINAL = "original"
     const val AUTOMATIC = "automatic"
     const val CUSTOM = "custom"
 
+    private fun preferences(context: Context) =
+        context.applicationContext.getSharedPreferences(
+            PREFS_NAME,
+            Context.MODE_PRIVATE
+        )
+
     fun getAppearanceMode(context: Context): String {
-        return context.applicationContext
-            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_APPEARANCE_MODE, ORIGINAL) ?: ORIGINAL
+        val savedMode = preferences(context)
+            .getString(KEY_APPEARANCE_MODE, ORIGINAL)
+
+        return when (savedMode) {
+            AUTOMATIC -> AUTOMATIC
+            CUSTOM -> CUSTOM
+            else -> ORIGINAL
+        }
     }
 
     fun setAppearanceMode(context: Context, mode: String) {
@@ -22,10 +43,73 @@ object NexoPreferences {
             else -> ORIGINAL
         }
 
-        context.applicationContext
-            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
+        preferences(context).edit()
             .putString(KEY_APPEARANCE_MODE, validMode)
+            .apply()
+    }
+
+    fun savePalette(context: Context, palette: NexoPalette) {
+        preferences(context).edit()
+            .putInt(KEY_THEME_BACKGROUND, palette.background.toArgb())
+            .putInt(KEY_THEME_SURFACE, palette.surface.toArgb())
+            .putInt(KEY_THEME_PRIMARY, palette.primary.toArgb())
+            .putInt(KEY_THEME_TEXT, palette.text.toArgb())
+            .putInt(KEY_THEME_MUTED_TEXT, palette.mutedText.toArgb())
+            .putInt(KEY_THEME_GLASS_LINE, palette.glassLine.toArgb())
+            .putInt(KEY_THEME_ACCENT, palette.accent.toArgb())
+            .apply()
+    }
+
+    fun saveAutomaticPalette(context: Context, palette: NexoPalette) {
+        preferences(context).edit()
+            .putString(KEY_APPEARANCE_MODE, AUTOMATIC)
+            .putInt(KEY_THEME_BACKGROUND, palette.background.toArgb())
+            .putInt(KEY_THEME_SURFACE, palette.surface.toArgb())
+            .putInt(KEY_THEME_PRIMARY, palette.primary.toArgb())
+            .putInt(KEY_THEME_TEXT, palette.text.toArgb())
+            .putInt(KEY_THEME_MUTED_TEXT, palette.mutedText.toArgb())
+            .putInt(KEY_THEME_GLASS_LINE, palette.glassLine.toArgb())
+            .putInt(KEY_THEME_ACCENT, palette.accent.toArgb())
+            .apply()
+    }
+
+    fun getSavedPalette(context: Context): NexoPalette? {
+        val prefs = preferences(context)
+
+        val requiredKeys = listOf(
+            KEY_THEME_BACKGROUND,
+            KEY_THEME_SURFACE,
+            KEY_THEME_PRIMARY,
+            KEY_THEME_TEXT,
+            KEY_THEME_MUTED_TEXT,
+            KEY_THEME_GLASS_LINE,
+            KEY_THEME_ACCENT
+        )
+
+        if (!requiredKeys.all { prefs.contains(it) }) {
+            return null
+        }
+
+        return NexoPalette(
+            background = Color(prefs.getInt(KEY_THEME_BACKGROUND, 0)),
+            surface = Color(prefs.getInt(KEY_THEME_SURFACE, 0)),
+            primary = Color(prefs.getInt(KEY_THEME_PRIMARY, 0)),
+            text = Color(prefs.getInt(KEY_THEME_TEXT, 0)),
+            mutedText = Color(prefs.getInt(KEY_THEME_MUTED_TEXT, 0)),
+            glassLine = Color(prefs.getInt(KEY_THEME_GLASS_LINE, 0)),
+            accent = Color(prefs.getInt(KEY_THEME_ACCENT, 0))
+        )
+    }
+
+    fun clearSavedPalette(context: Context) {
+        preferences(context).edit()
+            .remove(KEY_THEME_BACKGROUND)
+            .remove(KEY_THEME_SURFACE)
+            .remove(KEY_THEME_PRIMARY)
+            .remove(KEY_THEME_TEXT)
+            .remove(KEY_THEME_MUTED_TEXT)
+            .remove(KEY_THEME_GLASS_LINE)
+            .remove(KEY_THEME_ACCENT)
             .apply()
     }
 }

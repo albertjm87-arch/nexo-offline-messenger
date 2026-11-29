@@ -1,10 +1,13 @@
 package com.nexo.messenger
 
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.Manifest
 import android.content.pm.PackageManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -28,13 +31,31 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicBoolean
 
-private val Night = Color(0xFF07111F)
-private val DeepBlue = Color(0xFF102947)
-private val Cyan = Color(0xFF75D7FF)
-private val White = Color(0xFFF2F7FF)
-private val Muted = Color(0xFF9CB2CC)
-private val GlassLine = Color(0xFF8CCFFF).copy(alpha = 0.22f)
+internal val LocalNexoPalette = staticCompositionLocalOf {
+    NexoPalette.Original
+}
+
+private val Night: Color
+    @Composable get() = LocalNexoPalette.current.background
+
+private val DeepBlue: Color
+    @Composable get() = LocalNexoPalette.current.surface
+
+private val Cyan: Color
+    @Composable get() = LocalNexoPalette.current.primary
+
+private val White: Color
+    @Composable get() = LocalNexoPalette.current.text
+
+private val Muted: Color
+    @Composable get() = LocalNexoPalette.current.mutedText
+
+private val GlassLine: Color
+    @Composable get() = LocalNexoPalette.current.glassLine
 
 data class Chat(
     val name: String,
@@ -49,21 +70,139 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme(
-                colorScheme = darkColorScheme(
-                    primary = Cyan,
-                    background = Night,
-                    surface = DeepBlue
-                )
-            ) {
-                NexoApp()
-            }
+            NexoRoot()
         }
     }
 }
 
 @Composable
-fun NexoApp() {
+private fun NexoRoot() {
+    val context = LocalContext.current
+
+    val initialPalette = remember {
+        when (NexoPreferences.getAppearanceMode(context)) {
+            NexoPreferences.ORIGINAL -> NexoPalette.Original
+            else -> NexoPreferences.getSavedPalette(context)
+                ?: NexoPalette.Original
+        }
+    }
+
+    var activePalette by remember {
+        mutableStateOf(initialPalette)
+    }
+
+    val imageExecutor = remember {
+        Executors.newSingleThreadExecutor()
+    }
+
+    val isActive = remember {
+        AtomicBoolean(true)
+    }
+
+    DisposableEffect(imageExecutor) {
+        isActive.set(true)
+        onDispose {
+            isActive.set(false)
+            imageExecutor.shutdownNow()
+        }
+    }
+
+    val imagePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { imageUri ->
+        if (imageUri != null && isActive.get()) {
+            try {
+                imageExecutor.execute {
+                    if (!isActive.get()) return@execute
+                    try {
+                        val extracted = NexoColorExtractor.extract(
+                            context,
+                            imageUri
+                        )
+
+                        val newPalette = extracted?.let {
+                            NexoThemeEngine.createAdaptivePalette(it)
+                        }
+
+                        Handler(Looper.getMainLooper()).post {
+                            if (!isActive.get()) return@post
+                            if (newPalette != null) {
+                                NexoPreferences.saveAutomaticPalette(context, newPalette)
+                                activePalette = newPalette
+
+                                Toast.makeText(
+                                    context,
+                                    "NEXO Adaptive Glass actualizado.",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    "No se pudieron extraer colores de esa imagen.",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                    } catch (error: Exception) {
+                        Handler(Looper.getMainLooper()).post {
+                            if (!isActive.get()) return@post
+                            Toast.makeText(
+                                context,
+                                "No se pudo procesar la fotografía.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                }
+            } catch (_: RejectedExecutionException) {
+                // El ejecutor ya se cerró; se descarta la solicitud.
+            }
+        }
+    }
+
+    CompositionLocalProvider(LocalNexoPalette provides activePalette) {
+        MaterialTheme(
+            colorScheme = darkColorScheme(
+                primary = activePalette.primary,
+                background = activePalette.background,
+                surface = activePalette.surface,
+                onBackground = activePalette.text,
+                onSurface = activePalette.text
+            )
+        ) {
+            NexoApp(
+                onAppearanceModeChange = { mode ->
+                    when (mode) {
+                        NexoPreferences.ORIGINAL -> {
+                            activePalette = NexoPalette.Original
+                        }
+                        NexoPreferences.AUTOMATIC -> {
+                            activePalette =
+                                NexoPreferences.getSavedPalette(context)
+                                    ?: NexoPalette.Original
+                        }
+                        NexoPreferences.CUSTOM -> {
+                            // Conserva la paleta actual hasta implementar el editor.
+                        }
+                    }
+                },
+                onChooseImage = {
+                    imagePicker.launch(
+                        PickVisualMediaRequest(
+                            ActivityResultContracts.PickVisualMedia.ImageOnly
+                        )
+                    )
+                }
+            )
+        }
+    }
+}
+
+@Composable
+fun NexoApp(
+    onChooseImage: () -> Unit,
+    onAppearanceModeChange: (String) -> Unit
+) {
     val context = LocalContext.current
 
     var selectedTab by remember { mutableStateOf("Chats") }
@@ -185,9 +324,9 @@ fun NexoApp() {
             .background(
                 Brush.linearGradient(
                     listOf(
-                        Color(0xFF102D50),
+                        DeepBlue,
                         Night,
-                        Color(0xFF081323)
+                        Night.copy(alpha = 0.88f)
                     )
                 )
             )
@@ -299,7 +438,10 @@ fun NexoApp() {
                         "Bluetooth BLE y Wi-Fi Direct\n\nLos servicios de conexión se implementarán en la siguiente etapa."
                     )
 
-                    "Ajustes" -> SettingsScreen()
+                    "Ajustes" -> SettingsScreen(
+                        onChooseImage = onChooseImage,
+                        onAppearanceModeChange = onAppearanceModeChange
+                    )
 
                     else -> SimplePage(
                         "Tu perfil",
@@ -550,10 +692,11 @@ fun ChatScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = if (index >= 2) Arrangement.End else Arrangement.Start
                 ) {
+
                     GlassPanel(
                         modifier = Modifier.widthIn(max = 290.dp),
                         shape = RoundedCornerShape(18.dp),
-                        tint = if (index >= 2) Color(0xFF155A91) else Color(0xFF1A2D48)
+                        tint = if (index >= 2) Cyan.copy(alpha = 0.22f) else DeepBlue
                     ) {
                         Text(
                             message,
@@ -649,7 +792,7 @@ fun BottomNavigation(selected: String, onSelect: (String) -> Unit) {
             .navigationBarsPadding()
             .padding(horizontal = 12.dp, vertical = 10.dp)
             .background(
-                Color(0xFF142B47).copy(alpha = 0.88f),
+                DeepBlue.copy(alpha = 0.88f),
                 RoundedCornerShape(25.dp)
             )
             .border(1.dp, GlassLine, RoundedCornerShape(25.dp))
@@ -678,17 +821,20 @@ fun BottomNavigation(selected: String, onSelect: (String) -> Unit) {
 fun GlassPanel(
     modifier: Modifier = Modifier,
     shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(20.dp),
-    tint: Color = Color(0xFF24496F),
+    tint: Color? = null,
     content: @Composable () -> Unit
 ) {
+    val panelColor = tint ?: DeepBlue
+    val panelBackground = Night
+
     Box(
         modifier = modifier
             .background(
                 Brush.linearGradient(
                     listOf(
-                        tint.copy(alpha = 0.66f),
-                        tint.copy(alpha = 0.30f),
-                        Color(0xFF10233C).copy(alpha = 0.72f)
+                        panelColor.copy(alpha = 0.66f),
+                        panelColor.copy(alpha = 0.30f),
+                        panelBackground.copy(alpha = 0.72f)
                     )
                 ),
                 shape

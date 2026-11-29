@@ -18,10 +18,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val SettingsWhite = Color(0xFFF2F7FF)
-private val SettingsCyan = Color(0xFF75D7FF)
-private val SettingsMuted = Color(0xFF9CB2CC)
-private val SettingsLine = Color(0xFF8CCFFF).copy(alpha = 0.22f)
+private val SettingsWhite: Color
+    @Composable get() = LocalNexoPalette.current.text
+
+private val SettingsCyan: Color
+    @Composable get() = LocalNexoPalette.current.primary
+
+private val SettingsMuted: Color
+    @Composable get() = LocalNexoPalette.current.mutedText
+
+private val SettingsLine: Color
+    @Composable get() = LocalNexoPalette.current.glassLine
 
 private data class SettingsOption(
     val title: String,
@@ -31,7 +38,10 @@ private data class SettingsOption(
 )
 
 @Composable
-fun SettingsScreen() {
+fun SettingsScreen(
+    onChooseImage: () -> Unit,
+    onAppearanceModeChange: (String) -> Unit
+) {
     var selectedOption by remember {
         mutableStateOf<SettingsOption?>(null)
     }
@@ -152,7 +162,7 @@ private fun SettingsMenu(
                     modifier = Modifier
                         .size(54.dp)
                         .background(
-                            Color(0xFF287BC5).copy(alpha = 0.35f),
+                            SettingsCyan.copy(alpha = 0.35f),
                             CircleShape
                         )
                         .border(1.dp, SettingsLine, CircleShape),
@@ -274,7 +284,7 @@ private fun SettingsCategoryScreen(
             modifier = Modifier
                 .size(54.dp)
                 .background(
-                    Color(0xFF287BC5).copy(alpha = 0.25f),
+                    SettingsCyan.copy(alpha = 0.25f),
                     RoundedCornerShape(16.dp)
                 )
                 .border(
@@ -326,7 +336,7 @@ private fun SettingsCategoryScreen(
         Spacer(Modifier.height(20.dp))
 
         if (option.title == "Apariencia") {
-            AppearanceModeSettings()
+            AppearanceModeSettings(onChooseImage, onAppearanceModeChange)
         } else if (option.title != "Acerca de NEXO") {
             GlassPanel(
                 modifier = Modifier.fillMaxWidth(),
@@ -367,11 +377,20 @@ private fun SettingsCategoryScreen(
 }
 
 @Composable
-private fun AppearanceModeSettings() {
+private fun AppearanceModeSettings(
+    onChooseImage: () -> Unit,
+    onAppearanceModeChange: (String) -> Unit
+) {
     val context = LocalContext.current
 
+    val savedAppearanceMode = NexoPreferences.getAppearanceMode(context)
+
     var appearanceMode by remember {
-        mutableStateOf(NexoPreferences.getAppearanceMode(context))
+        mutableStateOf(savedAppearanceMode)
+    }
+
+    LaunchedEffect(savedAppearanceMode) {
+        appearanceMode = savedAppearanceMode
     }
 
     val modes = listOf(
@@ -399,6 +418,7 @@ private fun AppearanceModeSettings() {
                 .clickable {
                     NexoPreferences.setAppearanceMode(context, mode)
                     appearanceMode = mode
+                    onAppearanceModeChange(mode)
                 },
             shape = RoundedCornerShape(17.dp)
         ) {
@@ -424,9 +444,9 @@ private fun AppearanceModeSettings() {
                             NexoPreferences.ORIGINAL ->
                                 "Conservar el estilo original de NEXO."
                             NexoPreferences.AUTOMATIC ->
-                                "Preparado para adaptar los colores a una imagen elegida."
+                                "Adapta los colores de NEXO a partir de una fotografía elegida."
                             else ->
-                                "Preparado para personalizar el tema manualmente."
+                                "La edición manual de colores estará disponible en una próxima actualización."
                         },
                         color = SettingsMuted,
                         fontSize = 11.sp,
@@ -445,8 +465,39 @@ private fun AppearanceModeSettings() {
         Spacer(Modifier.height(10.dp))
     }
 
+    GlassPanel(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onChooseImage),
+        shape = RoundedCornerShape(17.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(18.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "Elegir fotografía",
+                    color = SettingsWhite,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Usar una imagen como fuente de colores de NEXO Adaptive Glass.",
+                    color = SettingsMuted,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp
+                )
+            }
+            Text("＋", color = SettingsCyan, fontSize = 24.sp)
+        }
+    }
+
+    Spacer(Modifier.height(12.dp))
+
     Text(
-        "La selección queda guardada en este dispositivo. La adaptación visual se implementará en el Hito 3.",
+        "La paleta de colores extraída queda guardada en este dispositivo.",
         color = SettingsMuted,
         fontSize = 11.sp,
         lineHeight = 17.sp
@@ -469,7 +520,7 @@ private fun SettingsRow(
             modifier = Modifier
                 .size(42.dp)
                 .background(
-                    Color(0xFF287BC5).copy(alpha = 0.22f),
+                    SettingsCyan.copy(alpha = 0.22f),
                     RoundedCornerShape(13.dp)
                 )
                 .border(
