@@ -443,9 +443,11 @@ fun NexoApp(
                         onAppearanceModeChange = onAppearanceModeChange
                     )
 
+                    "Perfil" -> ProfileScreen()
+
                     else -> SimplePage(
-                        "Tu perfil",
-                        "NEXO • Red privada sin internet"
+                        "NEXO",
+                        "Selecciona una sección"
                     )
                 }
                 }
