@@ -5,6 +5,14 @@ import android.os.Handler
 import android.os.Looper
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.PickVisualMediaRequest
@@ -17,6 +25,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -63,7 +72,8 @@ data class Chat(
     val time: String,
     val initials: String,
     val unread: Int = 0,
-    val color: Color = Color(0xFF287BC5)
+    val color: Color = Color(0xFF287BC5),
+    val id: String = ""
 )
 
 class MainActivity : ComponentActivity() {
@@ -218,17 +228,34 @@ fun NexoApp(
         mutableStateOf(ContactsManager.hasReadPermission(context))
     }
 
-    val chats = remember {
-        mutableStateListOf(
-            Chat("María", "¿Cómo estás? 😊", "1:42 PM", "M", 2),
-            Chat("Carlos", "Nos vemos más tarde", "12:30 PM", "C", 1, Color(0xFF7255C7)),
-            Chat("Familia", "Ya llegamos a casa ❤️", "11:18 AM", "F", 3, Color(0xFF168F87)),
-            Chat("Ana", "Te envié las fotos", "Ayer", "A", 0, Color(0xFFB36A9B)),
-            Chat("Pedro", "Perfecto, gracias", "Ayer", "P", 0, Color(0xFFB47B3D))
-        )
+    val chatRepository = remember(context) {
+        NexoChatRepository(context)
     }
 
-    val messages = remember { mutableStateListOf<String>() }
+    val conversationEntities by chatRepository
+        .observeConversations()
+        .collectAsState(initial = emptyList())
+
+    val chats = remember(conversationEntities) {
+        conversationEntities.map { conversation ->
+            Chat(
+                name = conversation.name,
+                message = conversation.lastMessage,
+                time = if (conversation.lastMessageAt > 0L) {
+                    android.text.format.DateFormat.format(
+                        "HH:mm",
+                        java.util.Date(conversation.lastMessageAt)
+                    ).toString()
+                } else {
+                    ""
+                },
+                initials = conversation.initials,
+                id = conversation.id
+            )
+        }
+    }
+
+    val appScope = rememberCoroutineScope()
 
     fun refreshContacts() {
         try {
@@ -342,9 +369,6 @@ fun NexoApp(
                             onSearch = { search = it },
                             onOpenChat = {
                                 selectedChat = it
-                                messages.clear()
-                                messages.add("¡Hola! Bienvenido a NEXO 👋")
-                                messages.add("Esta conversación es local. La conexión entre dispositivos aún no está implementada.")
                             },
                             onAddContact = { selectedTab = "Contactos" }
                         )
@@ -420,15 +444,24 @@ fun NexoApp(
                                 }
                             },
                             onSelectContact = { contact ->
-                                selectedChat = Chat(
-                                    contact.name,
-                                    "Contacto de NEXO",
-                                    "",
-                                    contact.name.firstOrNull()?.uppercase() ?: "N"
-                                )
-                                messages.clear()
-                                messages.add("Contacto seleccionado: ${contact.name}")
-                                messages.add("La comunicación entre dispositivos todavía no está implementada.")
+                                appScope.launch {
+                                    try {
+                                        chatRepository.ensureConversation(contact)
+                                        selectedChat = Chat(
+                                            name = contact.name,
+                                            message = "Todavía no hay mensajes",
+                                            time = "",
+                                            initials = contact.name.firstOrNull()?.uppercase() ?: "N",
+                                            id = contact.id
+                                        )
+                                    } catch (error: Exception) {
+                                        Toast.makeText(
+                                            context,
+                                            error.message ?: "No se pudo abrir la conversación.",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }
+                                }
                             }
                         )
                     }
@@ -458,10 +491,15 @@ fun NexoApp(
             } else {
                 ChatScreen(
                     chat = selectedChat!!,
-                    messages = messages,
+                    repository = chatRepository,
                     onBack = { selectedChat = null },
                     onSend = { message ->
-                        if (message.isNotBlank()) messages.add(message)
+                        val conversationId = selectedChat?.id
+                            ?: throw IllegalStateException("No se encontró la conversación.")
+                        check(conversationId.isNotBlank()) {
+                            "El identificador de conversación no es válido."
+                        }
+                        chatRepository.sendMessage(conversationId, message)
                     }
                 )
             }
@@ -645,105 +683,358 @@ fun ChatRow(chat: Chat, onClick: () -> Unit) {
 @Composable
 fun ChatScreen(
     chat: Chat,
-    messages: List<String>,
+    repository: NexoChatRepository,
     onBack: () -> Unit,
-    onSend: (String) -> Unit
+    onSend: suspend (String) -> Unit
 ) {
-    var draft by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val messages by remember(chat.id, repository) {
+        repository.observeMessages(chat.id)
+    }.collectAsState(initial = emptyList())
+    val messageListState = rememberLazyListState()
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .padding(horizontal = 16.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("‹", color = Cyan, fontSize = 36.sp, modifier = Modifier.clickable { onBack() })
-            Spacer(Modifier.width(12.dp))
-            Box(
-                modifier = Modifier
-                    .size(43.dp)
-                    .background(chat.color, CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(chat.initials, color = White, fontWeight = FontWeight.Bold)
-            }
-            Spacer(Modifier.width(12.dp))
-            Column {
-                Text(chat.name, color = White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                Text("Conversación local", color = Cyan, fontSize = 11.sp)
-            }
+    LaunchedEffect(chat.id, messages.size) {
+        if (messages.isNotEmpty()) {
+            messageListState.animateScrollToItem(messages.lastIndex)
         }
+    }
 
-        HorizontalDivider(color = GlassLine)
+    var draft by remember { mutableStateOf("") }
+    var sending by remember(chat.id) { mutableStateOf(false) }
+    var backgroundRevision by remember(chat.id) { mutableIntStateOf(0) }
+    var backgroundBitmap by remember(chat.id) { mutableStateOf<ImageBitmap?>(null) }
+    var backgroundAvailable by remember(chat.id) { mutableStateOf(false) }
+    var backgroundMenuExpanded by remember { mutableStateOf(false) }
+    var backgroundBusy by remember(chat.id) { mutableStateOf(false) }
 
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .padding(top = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            messages.forEachIndexed { index, message ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = if (index >= 2) Arrangement.End else Arrangement.Start
-                ) {
-
-                    GlassPanel(
-                        modifier = Modifier.widthIn(max = 290.dp),
-                        shape = RoundedCornerShape(18.dp),
-                        tint = if (index >= 2) Cyan.copy(alpha = 0.22f) else DeepBlue
-                    ) {
-                        Text(
-                            message,
-                            color = White,
-                            fontSize = 14.sp,
-                            modifier = Modifier.padding(14.dp)
-                        )
+    val backgroundPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            if (chat.id.isBlank()) {
+                Toast.makeText(
+                    context,
+                    "Esta conversación no tiene un identificador válido.",
+                    Toast.LENGTH_LONG
+                ).show()
+            } else {
+                scope.launch {
+                    backgroundBusy = true
+                    try {
+                        val saved = withContext(Dispatchers.IO) {
+                            NexoChatBackgrounds.saveBackground(context, chat.id, uri)
+                        }
+                        if (saved) {
+                            backgroundRevision++
+                        } else {
+                            Toast.makeText(
+                                context,
+                                "No se pudo guardar el fondo.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    } finally {
+                        backgroundBusy = false
                     }
                 }
             }
         }
+    }
 
-        GlassPanel(
+    LaunchedEffect(chat.id, backgroundRevision) {
+        val path = withContext(Dispatchers.IO) {
+            if (chat.id.isBlank()) null
+            else NexoChatBackgrounds.getBackgroundPath(context, chat.id)
+        }
+
+        backgroundAvailable = path != null
+
+        backgroundBitmap = if (path == null) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                val bounds = BitmapFactory.Options().apply {
+                    inJustDecodeBounds = true
+                }
+                BitmapFactory.decodeFile(path, bounds)
+
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                    null
+                } else {
+                    var sampleSize = 1
+                    while (
+                        maxOf(bounds.outWidth, bounds.outHeight) / sampleSize > 1600
+                    ) {
+                        sampleSize *= 2
+                    }
+
+                    BitmapFactory.decodeFile(
+                        path,
+                        BitmapFactory.Options().apply {
+                            inSampleSize = sampleSize
+                        }
+                    )?.asImageBitmap()
+                }
+            }
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        backgroundBitmap?.let { bitmap ->
+            Image(
+                bitmap = bitmap,
+                contentDescription = "Fondo de la conversación",
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.58f))
+            )
+        }
+
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 12.dp),
-            shape = RoundedCornerShape(28.dp)
+                .fillMaxSize()
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp)
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                BasicTextField(
-                    value = draft,
-                    onValueChange = { draft = it },
-                    modifier = Modifier.weight(1f),
-                    textStyle = androidx.compose.ui.text.TextStyle(color = White, fontSize = 14.sp),
-                    decorationBox = { inner ->
-                        Box {
-                            if (draft.isEmpty()) Text("Escribe un mensaje...", color = Muted, fontSize = 14.sp)
-                            inner()
-                        }
-                    }
+                Text(
+                    "‹",
+                    color = Cyan,
+                    fontSize = 36.sp,
+                    modifier = Modifier.clickable { onBack() }
                 )
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(12.dp))
+
                 Box(
                     modifier = Modifier
-                        .background(Cyan, CircleShape)
-                        .clickable {
-                            onSend(draft)
-                            draft = ""
-                        }
-                        .padding(horizontal = 15.dp, vertical = 9.dp)
+                        .size(43.dp)
+                        .background(chat.color, CircleShape),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text("➤", color = Night, fontWeight = FontWeight.Bold)
+                    Text(
+                        chat.initials,
+                        color = White,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                Spacer(Modifier.width(12.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        chat.name,
+                        color = White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp
+                    )
+                    Text(
+                        "Conversación local",
+                        color = Cyan,
+                        fontSize = 11.sp
+                    )
+                }
+
+                Box {
+                    Text(
+                        if (backgroundBusy) "…" else "⋮",
+                        color = White,
+                        fontSize = 27.sp,
+                        modifier = Modifier.clickable(enabled = !backgroundBusy) {
+                            backgroundMenuExpanded = true
+                        }
+                    )
+
+                    DropdownMenu(
+                        expanded = backgroundMenuExpanded,
+                        onDismissRequest = { backgroundMenuExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Cambiar fondo") },
+                            onClick = {
+                                backgroundMenuExpanded = false
+                                if (chat.id.isBlank()) {
+                                    Toast.makeText(
+                                        context,
+                                        "Esta conversación no tiene un identificador válido.",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                } else {
+                                    backgroundPicker.launch(
+                                        PickVisualMediaRequest(
+                                            ActivityResultContracts.PickVisualMedia.ImageOnly
+                                        )
+                                    )
+                                }
+                            }
+                        )
+
+                        DropdownMenuItem(
+                            text = { Text("Quitar fondo") },
+                            enabled = backgroundAvailable,
+                            onClick = {
+                                backgroundMenuExpanded = false
+                                scope.launch {
+                                    backgroundBusy = true
+                                    try {
+                                        val removed = withContext(Dispatchers.IO) {
+                                            NexoChatBackgrounds.removeBackground(
+                                                context,
+                                                chat.id
+                                            )
+                                        }
+                                        if (removed) {
+                                            backgroundRevision++
+                                        } else {
+                                            Toast.makeText(
+                                                context,
+                                                "No se pudo quitar el fondo.",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        }
+                                    } finally {
+                                        backgroundBusy = false
+                                    }
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = GlassLine)
+
+            LazyColumn(
+                state = messageListState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(top = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (messages.isEmpty()) {
+                    item {
+                        Text(
+                            "Todavía no hay mensajes. Envía el primero cuando quieras.",
+                            color = Muted,
+                            fontSize = 13.sp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 24.dp)
+                        )
+                    }
+                } else {
+                    items(messages, key = { message -> message.id }) { message ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = if (message.isOutgoing) {
+                                Arrangement.End
+                            } else {
+                                Arrangement.Start
+                            }
+                        ) {
+                            GlassPanel(
+                                modifier = Modifier.widthIn(max = 290.dp),
+                                shape = RoundedCornerShape(18.dp),
+                                tint = if (message.isOutgoing) {
+                                    Cyan.copy(alpha = 0.22f)
+                                } else {
+                                    DeepBlue
+                                }
+                            ) {
+                                Text(
+                                    message.content,
+                                    color = White,
+                                    fontSize = 14.sp,
+                                    modifier = Modifier.padding(14.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            GlassPanel(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 12.dp),
+                shape = RoundedCornerShape(28.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(
+                        horizontal = 16.dp,
+                        vertical = 12.dp
+                    ),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    BasicTextField(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        enabled = !sending,
+                        modifier = Modifier.weight(1f),
+                        textStyle = androidx.compose.ui.text.TextStyle(
+                            color = White,
+                            fontSize = 14.sp
+                        ),
+                        decorationBox = { inner ->
+                            Box {
+                                if (draft.isEmpty()) {
+                                    Text(
+                                        "Escribe un mensaje...",
+                                        color = Muted,
+                                        fontSize = 14.sp
+                                    )
+                                }
+                                inner()
+                            }
+                        }
+                    )
+
+                    Spacer(Modifier.width(10.dp))
+
+                    Box(
+                        modifier = Modifier
+                            .background(Cyan, CircleShape)
+                            .clickable(enabled = !sending && draft.isNotBlank()) {
+                                val messageToSend = draft.trim()
+                                if (messageToSend.isNotEmpty() && !sending) {
+                                    scope.launch {
+                                        sending = true
+                                        try {
+                                            onSend(messageToSend)
+                                            draft = ""
+                                        } catch (error: Exception) {
+                                            Toast.makeText(
+                                                context,
+                                                error.message ?: "No se pudo guardar el mensaje.",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        } finally {
+                                            sending = false
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(
+                                horizontal = 15.dp,
+                                vertical = 9.dp
+                            )
+                    ) {
+                        Text(
+                            "➤",
+                            color = Night,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         }
