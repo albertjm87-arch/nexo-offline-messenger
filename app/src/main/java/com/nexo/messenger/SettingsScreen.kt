@@ -107,7 +107,9 @@ fun SettingsScreen(
     } else {
         SettingsCategoryScreen(
             option = selectedOption!!,
-            onBack = { selectedOption = null }
+            onBack = { selectedOption = null },
+            onChooseImage = onChooseImage,
+            onAppearanceModeChange = onAppearanceModeChange
         )
     }
 }
@@ -248,7 +250,9 @@ private fun SettingsMenu(
 @Composable
 private fun SettingsCategoryScreen(
     option: SettingsOption,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onChooseImage: () -> Unit,
+    onAppearanceModeChange: (String) -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -337,6 +341,8 @@ private fun SettingsCategoryScreen(
 
         if (option.title == "Apariencia") {
             AppearanceModeSettings(onChooseImage, onAppearanceModeChange)
+        } else if (option.title == "Chats") {
+            DeferredMessageTtlSettings()
         } else if (option.title != "Acerca de NEXO") {
             GlassPanel(
                 modifier = Modifier.fillMaxWidth(),
@@ -373,6 +379,102 @@ private fun SettingsCategoryScreen(
         }
 
         Spacer(Modifier.height(30.dp))
+    }
+}
+
+
+@Composable
+private fun DeferredMessageTtlSettings() {
+    val context = LocalContext.current
+    var selectedTtl by remember {
+        mutableStateOf(NexoPreferences.getDeferredMessageTtl(context))
+    }
+
+    val options = listOf(
+        "1 hora" to (1L * 60 * 60 * 1000),
+        "6 horas" to (6L * 60 * 60 * 1000),
+        "12 horas" to (12L * 60 * 60 * 1000),
+        "24 horas" to (24L * 60 * 60 * 1000),
+        "3 días" to (3L * 24 * 60 * 60 * 1000),
+        "7 días" to (7L * 24 * 60 * 60 * 1000),
+        "15 días" to (15L * 24 * 60 * 60 * 1000),
+        "30 días" to (30L * 24 * 60 * 60 * 1000),
+        "Sin caducidad" to NexoPreferences.NO_EXPIRATION
+    )
+
+    GlassPanel(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp)
+    ) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Text(
+                "CADUCIDAD DE MENSAJES",
+                color = SettingsCyan,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.5.sp
+            )
+
+            Spacer(Modifier.height(8.dp))
+
+            Text(
+                "Elige cuánto tiempo permanecerá disponible un mensaje pendiente de entrega. El cambio solo afectará a los mensajes nuevos.",
+                color = SettingsMuted,
+                fontSize = 12.sp,
+                lineHeight = 19.sp
+            )
+
+            Spacer(Modifier.height(14.dp))
+
+            options.forEach { (label, duration) ->
+                val selected = selectedTtl == duration
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 3.dp)
+                        .background(
+                            if (selected) SettingsCyan.copy(alpha = 0.16f)
+                            else Color.Transparent,
+                            RoundedCornerShape(12.dp)
+                        )
+                        .border(
+                            1.dp,
+                            if (selected) SettingsCyan else SettingsLine,
+                            RoundedCornerShape(12.dp)
+                        )
+                        .clickable {
+                            NexoPreferences.setDeferredMessageTtl(context, duration)
+                            selectedTtl = duration
+                        }
+                        .padding(horizontal = 14.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        label,
+                        modifier = Modifier.weight(1f),
+                        color = SettingsWhite,
+                        fontSize = 14.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                    )
+
+                    Text(
+                        if (selected) "✓" else "○",
+                        color = if (selected) SettingsCyan else SettingsMuted,
+                        fontSize = 18.sp
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            Text(
+                "Los mensajes caducados no se entregarán, pero permanecerán en el historial del chat.",
+                color = SettingsMuted,
+                fontSize = 11.sp,
+                lineHeight = 17.sp
+            )
+        }
     }
 }
 

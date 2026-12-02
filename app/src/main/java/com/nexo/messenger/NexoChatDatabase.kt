@@ -1,6 +1,7 @@
 package com.nexo.messenger
 
 import android.content.Context
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -12,11 +13,21 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
 import androidx.room.withTransaction
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import java.util.UUID
+
+object MessageDeliveryStatus {
+    const val LOCAL = "LOCAL"
+    const val PENDING = "PENDING"
+    const val SENT = "SENT"
+    const val DELIVERED = "DELIVERED"
+    const val EXPIRED = "EXPIRED"
+}
 
 @Entity(tableName = "conversations")
 data class ConversationEntity(
@@ -40,7 +51,10 @@ data class ConversationEntity(
             onDelete = ForeignKey.CASCADE
         )
     ],
-    indices = [Index(value = ["conversationId", "createdAt"])]
+    indices = [
+        Index(value = ["conversationId", "createdAt"]),
+        Index(value = ["deliveryStatus", "expiresAt"])
+    ]
 )
 data class MessageEntity(
     @PrimaryKey
@@ -48,7 +62,10 @@ data class MessageEntity(
     val conversationId: String,
     val content: String,
     val createdAt: Long,
-    val isOutgoing: Boolean
+    val isOutgoing: Boolean,
+    val expiresAt: Long?,
+    @ColumnInfo(defaultValue = "'LOCAL'")
+    val deliveryStatus: String = MessageDeliveryStatus.LOCAL
 )
 
 @Dao
@@ -90,17 +107,73 @@ interface NexoChatDao {
         message: String,
         timestamp: Long
     )
+
+    @Query("""
+        SELECT * FROM messages
+        WHERE isOutgoing = 1
+          AND deliveryStatus = 'PENDING'
+          AND (expiresAt IS NULL OR expiresAt > :now)
+        ORDER BY createdAt ASC, id ASC
+    """)
+    suspend fun getPendingMessages(now: Long): List<MessageEntity>
+
+    @Query("""
+        UPDATE messages
+        SET deliveryStatus = 'EXPIRED'
+        WHERE deliveryStatus = 'PENDING'
+          AND expiresAt IS NOT NULL
+          AND expiresAt <= :now
+    """)
+    suspend fun markExpiredPendingMessages(now: Long): Int
+
+    @Query("""
+        UPDATE messages
+        SET deliveryStatus = :status
+        WHERE id = :messageId
+          AND (
+              (
+                  :status = 'SENT'
+                  AND deliveryStatus = 'PENDING'
+                  AND (expiresAt IS NULL OR expiresAt > :now)
+              )
+              OR
+              (:status = 'DELIVERED' AND deliveryStatus = 'SENT')
+          )
+    """)
+    suspend fun advanceMessageDeliveryStatus(
+        messageId: String,
+        status: String,
+        now: Long
+    ): Int
 }
 
 @Database(
     entities = [ConversationEntity::class, MessageEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class NexoChatDatabase : RoomDatabase() {
     abstract fun chatDao(): NexoChatDao
 
     companion object {
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE messages ADD COLUMN expiresAt INTEGER"
+                )
+                db.execSQL(
+                    "ALTER TABLE messages ADD COLUMN deliveryStatus TEXT NOT NULL DEFAULT 'LOCAL'"
+                )
+                db.execSQL(
+                    """
+                    CREATE INDEX IF NOT EXISTS
+                    index_messages_deliveryStatus_expiresAt
+                    ON messages (deliveryStatus, expiresAt)
+                    """.trimIndent()
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: NexoChatDatabase? = null
 
@@ -110,14 +183,18 @@ abstract class NexoChatDatabase : RoomDatabase() {
                     context.applicationContext,
                     NexoChatDatabase::class.java,
                     "nexo_chat_database"
-                ).build().also { INSTANCE = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }
 }
 
 class NexoChatRepository(context: Context) {
-    private val database = NexoChatDatabase.getInstance(context)
+    private val appContext = context.applicationContext
+    private val database = NexoChatDatabase.getInstance(appContext)
     private val dao = database.chatDao()
 
     fun observeConversations(): Flow<List<ConversationEntity>> =
@@ -184,12 +261,21 @@ class NexoChatRepository(context: Context) {
                     now
                 }
 
+                val ttl = NexoPreferences.getDeferredMessageTtl(appContext)
+                val expiresAt = if (ttl == NexoPreferences.NO_EXPIRATION) {
+                    null
+                } else {
+                    messageTimestamp + ttl
+                }
+
                 val message = MessageEntity(
                     id = UUID.randomUUID().toString(),
                     conversationId = conversationId,
                     content = cleanContent,
                     createdAt = messageTimestamp,
-                    isOutgoing = true
+                    isOutgoing = true,
+                    expiresAt = expiresAt,
+                    deliveryStatus = MessageDeliveryStatus.PENDING
                 )
 
                 val inserted = dao.insertMessage(message)
@@ -201,6 +287,36 @@ class NexoChatRepository(context: Context) {
                     )
                 }
             }
+        }
+    }
+
+    suspend fun getPendingMessages(): List<MessageEntity> =
+        withContext(Dispatchers.IO) {
+            database.withTransaction {
+                val now = System.currentTimeMillis()
+                dao.markExpiredPendingMessages(now)
+                dao.getPendingMessages(now)
+            }
+        }
+
+    suspend fun expirePendingMessages(): Int =
+        withContext(Dispatchers.IO) {
+            dao.markExpiredPendingMessages(System.currentTimeMillis())
+        }
+
+    suspend fun updateMessageDeliveryStatus(
+        messageId: String,
+        status: String
+    ): Boolean {
+        require(
+            status == MessageDeliveryStatus.SENT ||
+                status == MessageDeliveryStatus.DELIVERED
+        ) {
+            "La transición de estado solicitada no está permitida."
+        }
+
+        return withContext(Dispatchers.IO) {
+            dao.advanceMessageDeliveryStatus(messageId, status, System.currentTimeMillis()) > 0
         }
     }
 }

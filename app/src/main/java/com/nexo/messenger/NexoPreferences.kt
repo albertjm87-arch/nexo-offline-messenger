@@ -8,6 +8,9 @@ object NexoPreferences {
     private const val PREFS_NAME = "nexo_preferences"
 
     private const val KEY_APPEARANCE_MODE = "appearance_mode"
+    private const val KEY_DEFERRED_MESSAGE_TTL = "deferred_message_ttl"
+    const val NO_EXPIRATION = 0L
+    const val DEFAULT_DEFERRED_MESSAGE_TTL = 7L * 24 * 60 * 60 * 1000
     private const val KEY_THEME_BACKGROUND = "theme_background"
     private const val KEY_THEME_SURFACE = "theme_surface"
     private const val KEY_THEME_PRIMARY = "theme_primary"
@@ -45,6 +48,40 @@ object NexoPreferences {
 
         preferences(context).edit()
             .putString(KEY_APPEARANCE_MODE, validMode)
+            .apply()
+    }
+
+    fun getDeferredMessageTtl(context: Context): Long {
+        val saved = preferences(context).getLong(
+            KEY_DEFERRED_MESSAGE_TTL,
+            DEFAULT_DEFERRED_MESSAGE_TTL
+        )
+
+        return if (
+            saved == NO_EXPIRATION ||
+            saved in listOf(
+                1L, 6L, 12L, 24L
+            ).map { it * 60 * 60 * 1000 } ||
+            saved in listOf(3L, 7L, 15L, 30L).map {
+                it * 24 * 60 * 60 * 1000
+            }
+        ) saved else DEFAULT_DEFERRED_MESSAGE_TTL
+    }
+
+    fun setDeferredMessageTtl(context: Context, durationMillis: Long) {
+        val validDurations = listOf(
+            1L, 6L, 12L, 24L
+        ).map { it * 60 * 60 * 1000 } +
+            listOf(3L, 7L, 15L, 30L).map {
+                it * 24 * 60 * 60 * 1000
+            } + NO_EXPIRATION
+
+        require(durationMillis in validDurations) {
+            "La duración seleccionada no es válida."
+        }
+
+        preferences(context).edit()
+            .putLong(KEY_DEFERRED_MESSAGE_TTL, durationMillis)
             .apply()
     }
 

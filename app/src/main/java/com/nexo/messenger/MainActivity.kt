@@ -10,7 +10,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import android.widget.Toast
@@ -339,6 +341,13 @@ fun NexoApp(
         }
 
     LaunchedEffect(Unit) {
+        try {
+            chatRepository.expirePendingMessages()
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            // La caducidad no debe bloquear la carga inicial.
+        }
         refreshContacts()
         if (ContactsManager.hasReadPermission(context)) {
             refreshPhoneContacts()
@@ -692,6 +701,20 @@ fun ChatScreen(
     val messages by remember(chat.id, repository) {
         repository.observeMessages(chat.id)
     }.collectAsState(initial = emptyList())
+
+    LaunchedEffect(chat.id, repository) {
+        while (true) {
+            try {
+                repository.expirePendingMessages()
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                // Se volverá a comprobar en el siguiente ciclo.
+            }
+            delay(60_000L)
+        }
+    }
+
     val messageListState = rememberLazyListState()
 
     LaunchedEffect(chat.id, messages.size) {
@@ -951,12 +974,39 @@ fun ChatScreen(
                                     DeepBlue
                                 }
                             ) {
-                                Text(
-                                    message.content,
-                                    color = White,
-                                    fontSize = 14.sp,
-                                    modifier = Modifier.padding(14.dp)
-                                )
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        message.content,
+                                        color = White,
+                                        fontSize = 14.sp
+                                    )
+
+                                    if (message.isOutgoing) {
+                                        val statusLabel = when (message.deliveryStatus) {
+                                            MessageDeliveryStatus.LOCAL ->
+                                                "Guardado en este dispositivo"
+                                            MessageDeliveryStatus.PENDING ->
+                                                "En cola · esperando conexión"
+                                            MessageDeliveryStatus.SENT ->
+                                                "Enviado · esperando confirmación"
+                                            MessageDeliveryStatus.DELIVERED ->
+                                                "Entregado"
+                                            MessageDeliveryStatus.EXPIRED ->
+                                                "Caducado · no entregado"
+                                            else -> "Estado desconocido"
+                                        }
+
+                                        Text(
+                                            statusLabel,
+                                            color = Muted,
+                                            fontSize = 10.sp,
+                                            modifier = Modifier.align(Alignment.End)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
