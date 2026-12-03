@@ -343,6 +343,8 @@ private fun SettingsCategoryScreen(
             AppearanceModeSettings(onChooseImage, onAppearanceModeChange)
         } else if (option.title == "Chats") {
             DeferredMessageTtlSettings()
+            Spacer(Modifier.height(16.dp))
+            AutoArchiveSettings()
         } else if (option.title != "Acerca de NEXO") {
             GlassPanel(
                 modifier = Modifier.fillMaxWidth(),
@@ -474,6 +476,87 @@ private fun DeferredMessageTtlSettings() {
                 fontSize = 11.sp,
                 lineHeight = 17.sp
             )
+        }
+    }
+}
+
+@Composable
+private fun AutoArchiveSettings() {
+    val context = LocalContext.current
+    var selectedDelay by remember {
+        mutableStateOf(NexoPreferences.getAutoArchiveDelay(context))
+    }
+
+    val options = listOf(
+        "24 horas" to (24L * 60 * 60 * 1000),
+        "48 horas" to (48L * 60 * 60 * 1000),
+        "7 días" to (7L * 24 * 60 * 60 * 1000),
+        "Nunca" to NexoPreferences.NEVER_AUTO_ARCHIVE
+    )
+
+    GlassPanel(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp)
+    ) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Text(
+                "ARCHIVADO AUTOMÁTICO",
+                color = SettingsCyan,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.5.sp
+            )
+
+            Spacer(Modifier.height(8.dp))
+
+            Text(
+                "Las conversaciones sin actividad se moverán a Archivados después del tiempo elegido. No se eliminarán mensajes ni historiales.",
+                color = SettingsMuted,
+                fontSize = 12.sp,
+                lineHeight = 19.sp
+            )
+
+            Spacer(Modifier.height(14.dp))
+
+            options.forEach { (label, duration) ->
+                val selected = selectedDelay == duration
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 3.dp)
+                        .background(
+                            if (selected) SettingsCyan.copy(alpha = 0.16f)
+                            else Color.Transparent,
+                            RoundedCornerShape(12.dp)
+                        )
+                        .border(
+                            1.dp,
+                            if (selected) SettingsCyan else SettingsLine,
+                            RoundedCornerShape(12.dp)
+                        )
+                        .clickable {
+                            NexoPreferences.setAutoArchiveDelay(context, duration)
+                            selectedDelay = duration
+                        }
+                        .padding(horizontal = 14.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        label,
+                        modifier = Modifier.weight(1f),
+                        color = SettingsWhite,
+                        fontSize = 14.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                    )
+
+                    Text(
+                        if (selected) "✓" else "○",
+                        color = if (selected) SettingsCyan else SettingsMuted,
+                        fontSize = 18.sp
+                    )
+                }
+            }
         }
     }
 }

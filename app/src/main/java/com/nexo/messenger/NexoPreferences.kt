@@ -9,6 +9,9 @@ object NexoPreferences {
 
     private const val KEY_APPEARANCE_MODE = "appearance_mode"
     private const val KEY_DEFERRED_MESSAGE_TTL = "deferred_message_ttl"
+    private const val KEY_AUTO_ARCHIVE_DELAY = "auto_archive_delay"
+    const val NEVER_AUTO_ARCHIVE = 0L
+    const val DEFAULT_AUTO_ARCHIVE_DELAY = 24L * 60 * 60 * 1000
     const val NO_EXPIRATION = 0L
     const val DEFAULT_DEFERRED_MESSAGE_TTL = 7L * 24 * 60 * 60 * 1000
     private const val KEY_THEME_BACKGROUND = "theme_background"
@@ -82,6 +85,39 @@ object NexoPreferences {
 
         preferences(context).edit()
             .putLong(KEY_DEFERRED_MESSAGE_TTL, durationMillis)
+            .apply()
+    }
+
+    fun getAutoArchiveDelay(context: Context): Long {
+        val saved = preferences(context).getLong(
+            KEY_AUTO_ARCHIVE_DELAY,
+            DEFAULT_AUTO_ARCHIVE_DELAY
+        )
+
+        val validDurations = listOf(
+            24L * 60 * 60 * 1000,
+            48L * 60 * 60 * 1000,
+            7L * 24 * 60 * 60 * 1000,
+            NEVER_AUTO_ARCHIVE
+        )
+
+        return if (saved in validDurations) saved else DEFAULT_AUTO_ARCHIVE_DELAY
+    }
+
+    fun setAutoArchiveDelay(context: Context, durationMillis: Long) {
+        val validDurations = listOf(
+            24L * 60 * 60 * 1000,
+            48L * 60 * 60 * 1000,
+            7L * 24 * 60 * 60 * 1000,
+            NEVER_AUTO_ARCHIVE
+        )
+
+        require(durationMillis in validDurations) {
+            "El tiempo de archivado seleccionado no es válido."
+        }
+
+        preferences(context).edit()
+            .putLong(KEY_AUTO_ARCHIVE_DELAY, durationMillis)
             .apply()
     }
 

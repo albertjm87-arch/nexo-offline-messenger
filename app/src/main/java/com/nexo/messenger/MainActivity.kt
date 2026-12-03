@@ -219,6 +219,7 @@ fun NexoApp(
 
     var selectedTab by remember { mutableStateOf("Chats") }
     var selectedChat by remember { mutableStateOf<Chat?>(null) }
+    var showingArchivedChats by remember { mutableStateOf(false) }
     var search by remember { mutableStateOf("") }
     var pendingPhoneContact by remember { mutableStateOf<NexoContact?>(null) }
     var contactsLoadError by remember { mutableStateOf<String?>(null) }
@@ -235,11 +236,34 @@ fun NexoApp(
     }
 
     val conversationEntities by chatRepository
-        .observeConversations()
+        .observeActiveConversations()
+        .collectAsState(initial = emptyList())
+
+    val archivedConversationEntities by chatRepository
+        .observeArchivedConversations()
         .collectAsState(initial = emptyList())
 
     val chats = remember(conversationEntities) {
         conversationEntities.map { conversation ->
+            Chat(
+                name = conversation.name,
+                message = conversation.lastMessage,
+                time = if (conversation.lastMessageAt > 0L) {
+                    android.text.format.DateFormat.format(
+                        "HH:mm",
+                        java.util.Date(conversation.lastMessageAt)
+                    ).toString()
+                } else {
+                    ""
+                },
+                initials = conversation.initials,
+                id = conversation.id
+            )
+        }
+    }
+
+    val archivedChats = remember(archivedConversationEntities) {
+        archivedConversationEntities.map { conversation ->
             Chat(
                 name = conversation.name,
                 message = conversation.lastMessage,
@@ -354,6 +378,23 @@ fun NexoApp(
         }
     }
 
+    LaunchedEffect(chatRepository) {
+        while (true) {
+            try {
+                val archiveDelay = NexoPreferences.getAutoArchiveDelay(context)
+                if (archiveDelay != NexoPreferences.NEVER_AUTO_ARCHIVE) {
+                    chatRepository.archiveInactiveConversations(archiveDelay)
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                // Un fallo del archivado no debe cerrar la aplicación.
+            }
+
+            delay(15L * 60L * 1000L)
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -372,15 +413,27 @@ fun NexoApp(
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     when (selectedTab) {
                     "Chats" -> {
-                        ChatHome(
-                            chats = chats,
-                            search = search,
-                            onSearch = { search = it },
-                            onOpenChat = {
-                                selectedChat = it
-                            },
-                            onAddContact = { selectedTab = "Contactos" }
-                        )
+                        if (showingArchivedChats) {
+                            ArchivedChatsScreen(
+                                chats = archivedChats,
+                                onBack = { showingArchivedChats = false },
+                                onOpenChat = { selectedChat = it },
+                                onRestore = { chat ->
+                                    appScope.launch {
+                                        chatRepository.restoreConversation(chat.id)
+                                    }
+                                }
+                            )
+                        } else {
+                            ChatHome(
+                                chats = chats,
+                                search = search,
+                                onSearch = { search = it },
+                                onOpenChat = { selectedChat = it },
+                                onAddContact = { selectedTab = "Contactos" },
+                                onShowArchived = { showingArchivedChats = true }
+                            )
+                        }
                     }
 
                     "Contactos" -> {
@@ -522,7 +575,8 @@ fun ChatHome(
     search: String,
     onSearch: (String) -> Unit,
     onOpenChat: (Chat) -> Unit,
-    onAddContact: () -> Unit
+    onAddContact: () -> Unit,
+    onShowArchived: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -576,6 +630,31 @@ fun ChatHome(
             Text("●", color = Color(0xFF51E0B0), fontSize = 11.sp)
             Spacer(Modifier.width(5.dp))
             Text("LOCAL", color = Cyan, fontSize = 10.sp, letterSpacing = 1.sp)
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        GlassPanel(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onShowArchived() },
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("▣", color = Cyan, fontSize = 19.sp)
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    "Conversaciones archivadas",
+                    modifier = Modifier.weight(1f),
+                    color = White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text("›", color = Cyan, fontSize = 22.sp)
+            }
         }
 
         Spacer(Modifier.height(20.dp))
@@ -632,6 +711,92 @@ fun ChatHome(
                     it.message.contains(search, ignoreCase = true)
             }) { chat ->
                 ChatRow(chat = chat, onClick = { onOpenChat(chat) })
+            }
+        }
+    }
+}
+
+@Composable
+fun ArchivedChatsScreen(
+    chats: List<Chat>,
+    onBack: () -> Unit,
+    onOpenChat: (Chat) -> Unit,
+    onRestore: (Chat) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .padding(horizontal = 20.dp)
+    ) {
+        Spacer(Modifier.height(20.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "‹ Volver",
+                modifier = Modifier.clickable { onBack() },
+                color = Cyan,
+                fontSize = 14.sp
+            )
+            Spacer(Modifier.width(18.dp))
+            Text(
+                "Archivados",
+                color = White,
+                fontSize = 23.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        Text(
+            "Tus conversaciones archivadas siguen guardadas.",
+            color = Muted,
+            fontSize = 12.sp
+        )
+
+        Spacer(Modifier.height(22.dp))
+
+        if (chats.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "No tienes conversaciones archivadas.",
+                    color = Muted,
+                    fontSize = 14.sp
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(bottom = 24.dp)
+            ) {
+                items(chats, key = { it.id }) { chat ->
+                    Column {
+                        ChatRow(
+                            chat = chat,
+                            onClick = { onOpenChat(chat) }
+                        )
+                        Text(
+                            "Restaurar conversación",
+                            modifier = Modifier
+                                .align(Alignment.End)
+                                .clickable { onRestore(chat) }
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            color = Cyan,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
             }
         }
     }

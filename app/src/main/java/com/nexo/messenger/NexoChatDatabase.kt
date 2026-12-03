@@ -29,7 +29,10 @@ object MessageDeliveryStatus {
     const val EXPIRED = "EXPIRED"
 }
 
-@Entity(tableName = "conversations")
+@Entity(
+    tableName = "conversations",
+    indices = [Index(value = ["isArchived", "lastMessageAt"])]
+)
 data class ConversationEntity(
     @PrimaryKey
     val id: String,
@@ -38,7 +41,9 @@ data class ConversationEntity(
     val lastMessage: String,
     val lastMessageAt: Long,
     val createdAt: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
+    @androidx.room.ColumnInfo(defaultValue = "0")
+    val isArchived: Boolean = false
 )
 
 @Entity(
@@ -73,6 +78,24 @@ interface NexoChatDao {
     @Query("SELECT * FROM conversations ORDER BY updatedAt DESC")
     fun observeConversations(): Flow<List<ConversationEntity>>
 
+    @Query("SELECT * FROM conversations WHERE isArchived = 0 ORDER BY updatedAt DESC")
+    fun observeActiveConversations(): Flow<List<ConversationEntity>>
+
+    @Query("SELECT * FROM conversations WHERE isArchived = 1 ORDER BY updatedAt DESC")
+    fun observeArchivedConversations(): Flow<List<ConversationEntity>>
+
+    @Query("""
+        UPDATE conversations
+        SET isArchived = 1
+        WHERE isArchived = 0
+          AND lastMessageAt > 0
+          AND lastMessageAt <= :cutoffTimestamp
+    """)
+    suspend fun archiveInactiveConversations(cutoffTimestamp: Long): Int
+
+    @Query("UPDATE conversations SET isArchived = 0 WHERE id = :conversationId")
+    suspend fun restoreConversation(conversationId: String): Int
+
     @Query("SELECT * FROM messages WHERE conversationId = :conversationId ORDER BY createdAt ASC, id ASC")
     fun observeMessages(conversationId: String): Flow<List<MessageEntity>>
 
@@ -99,7 +122,8 @@ interface NexoChatDao {
         UPDATE conversations
         SET lastMessage = :message,
             lastMessageAt = :timestamp,
-            updatedAt = :timestamp
+            updatedAt = :timestamp,
+            isArchived = 0
         WHERE id = :conversationId
     """)
     suspend fun updateConversationPreview(
@@ -149,7 +173,7 @@ interface NexoChatDao {
 
 @Database(
     entities = [ConversationEntity::class, MessageEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class NexoChatDatabase : RoomDatabase() {
@@ -174,6 +198,21 @@ abstract class NexoChatDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE conversations ADD COLUMN isArchived INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    """
+                    CREATE INDEX IF NOT EXISTS
+                    index_conversations_isArchived_lastMessageAt
+                    ON conversations (isArchived, lastMessageAt)
+                    """.trimIndent()
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: NexoChatDatabase? = null
 
@@ -184,7 +223,7 @@ abstract class NexoChatDatabase : RoomDatabase() {
                     NexoChatDatabase::class.java,
                     "nexo_chat_database"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }
@@ -199,6 +238,29 @@ class NexoChatRepository(context: Context) {
 
     fun observeConversations(): Flow<List<ConversationEntity>> =
         dao.observeConversations()
+
+    fun observeActiveConversations(): Flow<List<ConversationEntity>> =
+        dao.observeActiveConversations()
+
+    fun observeArchivedConversations(): Flow<List<ConversationEntity>> =
+        dao.observeArchivedConversations()
+
+    suspend fun archiveInactiveConversations(inactivityDelayMillis: Long): Int {
+        require(inactivityDelayMillis > 0L) {
+            "El tiempo de inactividad debe ser mayor que cero."
+        }
+
+        return withContext(Dispatchers.IO) {
+            val cutoffTimestamp =
+                System.currentTimeMillis() - inactivityDelayMillis
+            dao.archiveInactiveConversations(cutoffTimestamp)
+        }
+    }
+
+    suspend fun restoreConversation(conversationId: String): Boolean =
+        withContext(Dispatchers.IO) {
+            dao.restoreConversation(conversationId) > 0
+        }
 
     fun observeMessages(conversationId: String): Flow<List<MessageEntity>> =
         dao.observeMessages(conversationId)
