@@ -107,7 +107,9 @@ fun SettingsScreen(
     } else {
         SettingsCategoryScreen(
             option = selectedOption!!,
-            onBack = { selectedOption = null }
+            onBack = { selectedOption = null },
+            onChooseImage = onChooseImage,
+            onAppearanceModeChange = onAppearanceModeChange
         )
     }
 }
@@ -248,7 +250,9 @@ private fun SettingsMenu(
 @Composable
 private fun SettingsCategoryScreen(
     option: SettingsOption,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onChooseImage: () -> Unit,
+    onAppearanceModeChange: (String) -> Unit
 ) {
     Column(
         modifier = Modifier
