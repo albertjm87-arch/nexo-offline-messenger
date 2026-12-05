@@ -32,21 +32,29 @@ object NexoProfileManager {
         val appContext = context.applicationContext
         val prefs = preferences(appContext)
 
-        var userId = prefs.getString(KEY_USER_ID, null)
-        if (userId.isNullOrBlank()) {
-            userId = "NX-" + UUID.randomUUID()
+        val storedUserId = prefs.getString(KEY_USER_ID, null)
+        val userId = if (!storedUserId.isNullOrBlank()) {
+            storedUserId
+        } else {
+            val generatedUserId = "NX-" + UUID.randomUUID()
                 .toString()
                 .replace("-", "")
                 .take(12)
                 .uppercase()
 
-            val saved = prefs.edit()
-                .putString(KEY_USER_ID, userId)
-                .commit()
-
-            if (!saved) {
-                userId = prefs.getString(KEY_USER_ID, null) ?: userId
+            check(
+                prefs.edit()
+                    .putString(KEY_USER_ID, generatedUserId)
+                    .commit()
+            ) {
+                "No se pudo guardar el identificador de identidad NEXO."
             }
+
+            check(prefs.getString(KEY_USER_ID, null) == generatedUserId) {
+                "El identificador de identidad NEXO no pudo verificarse."
+            }
+
+            generatedUserId
         }
 
         val profileDirectory = File(appContext.filesDir, "profile")

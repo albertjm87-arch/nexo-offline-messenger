@@ -528,9 +528,9 @@ fun NexoApp(
                         )
                     }
 
-                    "Conexiones" -> SimplePage(
-                        "Dispositivos cercanos",
-                        "Bluetooth BLE y Wi-Fi Direct\n\nLos servicios de conexión se implementarán en la siguiente etapa."
+                    "Conexiones" -> ConnectionsScreen(
+                        repository = chatRepository,
+                        contacts = contacts
                     )
 
                     "Ajustes" -> SettingsScreen(

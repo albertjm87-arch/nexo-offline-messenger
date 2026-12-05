@@ -8,6 +8,7 @@ on:
       - feature/android-foundation
       - feature/crystal-messaging
       - feature/milestone-1-contacts
+      - feature/offline-connectivity
 
 jobs:
   build:

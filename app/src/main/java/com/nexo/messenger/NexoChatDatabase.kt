@@ -21,6 +21,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
+object PairingVerificationStatus {
+    const val REVERIFY_REQUIRED = "REVERIFY_REQUIRED"
+    const val VERIFIED = "VERIFIED"
+}
+
 object MessageDeliveryStatus {
     const val LOCAL = "LOCAL"
     const val PENDING = "PENDING"
@@ -73,8 +78,99 @@ data class MessageEntity(
     val deliveryStatus: String = MessageDeliveryStatus.LOCAL
 )
 
+@Entity(
+    tableName = "paired_devices",
+    indices = [
+        Index(value = ["remoteUserId"]),
+        Index(value = ["fingerprint"], unique = true)
+    ]
+)
+data class PairedDeviceEntity(
+    @PrimaryKey
+    val localContactId: String,
+    val remoteUserId: String,
+    val publicKeyBase64: String,
+    val fingerprint: String,
+    val pairedAt: Long,
+    @ColumnInfo(defaultValue = "'REVERIFY_REQUIRED'")
+    val verificationStatus: String = PairingVerificationStatus.REVERIFY_REQUIRED
+)
+
+@Entity(
+    tableName = "consumed_pairing_nonces",
+    indices = [Index(value = ["expiresAt"])]
+)
+data class ConsumedPairingNonceEntity(
+    @PrimaryKey
+    val nonce: String,
+    val expiresAt: Long
+)
+
 @Dao
 interface NexoChatDao {
+    @Query("SELECT * FROM paired_devices ORDER BY pairedAt DESC")
+    fun observePairedDevices(): Flow<List<PairedDeviceEntity>>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM paired_devices LIMIT 1)")
+    suspend fun hasPairedDevices(): Boolean
+
+    @Query("SELECT * FROM paired_devices WHERE localContactId = :contactId LIMIT 1")
+    suspend fun getPairedDevice(contactId: String): PairedDeviceEntity?
+
+    @Query("""
+        SELECT * FROM paired_devices
+        WHERE localContactId = :contactId
+          AND verificationStatus = 'VERIFIED'
+        LIMIT 1
+    """)
+    suspend fun getVerifiedPairedDevice(
+        contactId: String
+    ): PairedDeviceEntity?
+
+    @Query("SELECT * FROM paired_devices WHERE fingerprint = :fingerprint LIMIT 1")
+    suspend fun getPairedDeviceByFingerprint(fingerprint: String): PairedDeviceEntity?
+
+    @Query("DELETE FROM consumed_pairing_nonces WHERE expiresAt <= :now")
+    suspend fun deleteExpiredPairingNonces(now: Long): Int
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertConsumedPairingNonce(nonce: ConsumedPairingNonceEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertPairedDevice(device: PairedDeviceEntity)
+
+    @Query("""
+        UPDATE paired_devices
+        SET remoteUserId = :remoteUserId,
+            publicKeyBase64 = :publicKeyBase64,
+            fingerprint = :fingerprint,
+            pairedAt = :pairedAt,
+            verificationStatus = 'REVERIFY_REQUIRED'
+        WHERE localContactId = :contactId
+    """)
+    suspend fun updatePairedDevice(
+        contactId: String,
+        remoteUserId: String,
+        publicKeyBase64: String,
+        fingerprint: String,
+        pairedAt: Long
+    ): Int
+
+    @Query("""
+        UPDATE paired_devices
+        SET verificationStatus = 'VERIFIED'
+        WHERE localContactId = :contactId
+          AND fingerprint = :confirmedFingerprint
+          AND verificationStatus = 'REVERIFY_REQUIRED'
+    """)
+    suspend fun confirmPairedDeviceFingerprint(
+        contactId: String,
+        confirmedFingerprint: String
+    ): Int
+
+    @Query("DELETE FROM paired_devices WHERE localContactId = :contactId")
+    suspend fun deletePairedDevice(contactId: String): Int
+
     @Query("SELECT * FROM conversations ORDER BY updatedAt DESC")
     fun observeConversations(): Flow<List<ConversationEntity>>
 
@@ -172,8 +268,13 @@ interface NexoChatDao {
 }
 
 @Database(
-    entities = [ConversationEntity::class, MessageEntity::class],
-    version = 3,
+    entities = [
+        ConversationEntity::class,
+        MessageEntity::class,
+        PairedDeviceEntity::class,
+        ConsumedPairingNonceEntity::class
+    ],
+    version = 6,
     exportSchema = false
 )
 abstract class NexoChatDatabase : RoomDatabase() {
@@ -213,6 +314,66 @@ abstract class NexoChatDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS paired_devices (
+                        localContactId TEXT NOT NULL,
+                        remoteUserId TEXT NOT NULL,
+                        publicKeyBase64 TEXT NOT NULL,
+                        fingerprint TEXT NOT NULL,
+                        pairedAt INTEGER NOT NULL,
+                        PRIMARY KEY(localContactId)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE UNIQUE INDEX IF NOT EXISTS
+                    index_paired_devices_fingerprint
+                    ON paired_devices (fingerprint)
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE INDEX IF NOT EXISTS
+                    index_paired_devices_remoteUserId
+                    ON paired_devices (remoteUserId)
+                    """.trimIndent()
+                )
+            }
+        }
+
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS consumed_pairing_nonces (
+                        nonce TEXT NOT NULL,
+                        expiresAt INTEGER NOT NULL,
+                        PRIMARY KEY(nonce)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE INDEX IF NOT EXISTS
+                    index_consumed_pairing_nonces_expiresAt
+                    ON consumed_pairing_nonces (expiresAt)
+                    """.trimIndent()
+                )
+            }
+        }
+
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE paired_devices ADD COLUMN verificationStatus TEXT NOT NULL DEFAULT 'REVERIFY_REQUIRED'"
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: NexoChatDatabase? = null
 
@@ -223,7 +384,7 @@ abstract class NexoChatDatabase : RoomDatabase() {
                     NexoChatDatabase::class.java,
                     "nexo_chat_database"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                     .also { INSTANCE = it }
             }
@@ -379,6 +540,152 @@ class NexoChatRepository(context: Context) {
 
         return withContext(Dispatchers.IO) {
             dao.advanceMessageDeliveryStatus(messageId, status, System.currentTimeMillis()) > 0
+        }
+    }
+
+    fun observePairedDevices(): Flow<List<PairedDeviceEntity>> =
+        dao.observePairedDevices()
+
+    suspend fun hasPairedDevices(): Boolean =
+        withContext(Dispatchers.IO) {
+            dao.hasPairedDevices()
+        }
+
+    suspend fun getPairedDevice(contactId: String): PairedDeviceEntity? {
+        require(contactId.isNotBlank()) {
+            "El identificador del contacto no es válido."
+        }
+        return withContext(Dispatchers.IO) {
+            dao.getPairedDevice(contactId)
+        }
+    }
+
+    suspend fun getVerifiedPairedDevice(
+        contactId: String
+    ): PairedDeviceEntity? {
+        require(contactId.isNotBlank()) {
+            "El identificador del contacto no es válido."
+        }
+        return withContext(Dispatchers.IO) {
+            dao.getVerifiedPairedDevice(contactId)
+        }
+    }
+
+    suspend fun confirmPairedDeviceFingerprint(
+        contactId: String,
+        confirmedFingerprint: String
+    ): Boolean {
+        require(contactId.isNotBlank()) {
+            "El identificador del contacto no es válido."
+        }
+        require(confirmedFingerprint.matches(Regex("[A-F0-9]{64}"))) {
+            "La huella confirmada no es válida."
+        }
+
+        return withContext(Dispatchers.IO) {
+            dao.confirmPairedDeviceFingerprint(
+                contactId,
+                confirmedFingerprint
+            ) == 1
+        }
+    }
+
+    suspend fun pairDeviceFromOffer(
+        localContactId: String,
+        payload: String,
+        expectedExistingFingerprint: String? = null
+    ): PairedDeviceEntity {
+        require(localContactId.isNotBlank()) {
+            "El identificador del contacto no es válido."
+        }
+
+        val offer = NexoPairingProtocol.validateOffer(payload)
+            ?: throw IllegalArgumentException("La oferta QR no es válida o su firma no es auténtica.")
+
+        return withContext(Dispatchers.IO) {
+            database.withTransaction {
+                val now = System.currentTimeMillis()
+
+                check(offer.expiresAt > now) {
+                    "La oferta QR ha caducado."
+                }
+
+                dao.deleteExpiredPairingNonces(now)
+
+                val nonceRowId = dao.insertConsumedPairingNonce(
+                    ConsumedPairingNonceEntity(
+                        nonce = offer.nonce,
+                        expiresAt = offer.expiresAt
+                    )
+                )
+
+                check(nonceRowId != -1L) {
+                    "Esta oferta QR ya fue utilizada."
+                }
+
+                check(dao.getConversation(localContactId) != null) {
+                    "Primero debes crear la conversación del contacto."
+                }
+
+                val sameFingerprint =
+                    dao.getPairedDeviceByFingerprint(offer.fingerprint)
+
+                check(
+                    sameFingerprint == null ||
+                        sameFingerprint.localContactId == localContactId
+                ) {
+                    "Este dispositivo ya está asociado a otro contacto."
+                }
+
+                val existing = dao.getPairedDevice(localContactId)
+
+                check(
+                    if (existing == null) {
+                        expectedExistingFingerprint == null
+                    } else {
+                        expectedExistingFingerprint != null &&
+                            existing.fingerprint == expectedExistingFingerprint
+                    }
+                ) {
+                    "La asociación cambió o no se autorizó su reemplazo. Vuelve a revisar el dispositivo."
+                }
+
+                if (existing == null) {
+                    dao.insertPairedDevice(
+                        PairedDeviceEntity(
+                            localContactId = localContactId,
+                            remoteUserId = offer.userId,
+                            publicKeyBase64 = offer.publicKeyBase64,
+                            fingerprint = offer.fingerprint,
+                            pairedAt = now
+                        )
+                    )
+                } else {
+                    check(
+                        dao.updatePairedDevice(
+                            contactId = localContactId,
+                            remoteUserId = offer.userId,
+                            publicKeyBase64 = offer.publicKeyBase64,
+                            fingerprint = offer.fingerprint,
+                            pairedAt = now
+                        ) == 1
+                    ) {
+                        "No se pudo actualizar el dispositivo emparejado."
+                    }
+                }
+
+                dao.getPairedDevice(localContactId)
+                    ?: error("No se pudo guardar el dispositivo emparejado.")
+            }
+        }
+    }
+
+    suspend fun unpairDevice(localContactId: String): Boolean {
+        require(localContactId.isNotBlank()) {
+            "El identificador del contacto no es válido."
+        }
+        return withContext(Dispatchers.IO) {
+            dao.deletePairedDevice(localContactId) > 0
         }
     }
 }
