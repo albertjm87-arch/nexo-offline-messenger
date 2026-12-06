@@ -9,6 +9,7 @@ on:
       - feature/crystal-messaging
       - feature/milestone-1-contacts
       - feature/offline-connectivity
+      - feature/milestone-9-device-discovery
 
 jobs:
   build:
