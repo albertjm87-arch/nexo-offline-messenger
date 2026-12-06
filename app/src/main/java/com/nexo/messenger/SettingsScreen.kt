@@ -62,6 +62,12 @@ fun SettingsScreen(
             "organización y archivado automático de chats."
         ),
         SettingsOption(
+            "Conexiones",
+            "Búsqueda de dispositivos cercanos",
+            "⌁",
+            "Configura cuándo NEXO debe buscar dispositivos cercanos para establecer conexiones sin internet."
+        ),
+        SettingsOption(
             "Notificaciones",
             "Avisos y alertas",
             "♢",
@@ -341,6 +347,8 @@ private fun SettingsCategoryScreen(
 
         if (option.title == "Apariencia") {
             AppearanceModeSettings(onChooseImage, onAppearanceModeChange)
+        } else if (option.title == "Conexiones") {
+            DeviceDiscoverySettings()
         } else if (option.title == "Chats") {
             DeferredMessageTtlSettings()
             Spacer(Modifier.height(16.dp))
@@ -744,5 +752,110 @@ private fun SettingsRow(
             color = SettingsCyan,
             fontSize = 25.sp
         )
+    }
+}
+
+
+@Composable
+private fun DeviceDiscoverySettings() {
+    val context = LocalContext.current
+    var selectedMode by remember {
+        mutableStateOf(NexoPreferences.getDeviceDiscoveryMode(context))
+    }
+
+    val options = listOf(
+        Triple(
+            NexoPreferences.DEVICE_DISCOVERY_MANUAL,
+            "Manual (recomendado)",
+            "La búsqueda solo comenzará cuando pulses Buscar dispositivos."
+        ),
+        Triple(
+            NexoPreferences.DEVICE_DISCOVERY_AUTOMATIC,
+            "Automática",
+            "NEXO iniciará la búsqueda al abrir la sección Conexiones."
+        )
+    )
+
+    GlassPanel(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp)
+    ) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Text(
+                "BÚSQUEDA DE DISPOSITIVOS",
+                color = SettingsCyan,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.5.sp
+            )
+
+            Spacer(Modifier.height(8.dp))
+
+            Text(
+                "Elige cuándo quieres que NEXO busque dispositivos cercanos. " +
+                    "La búsqueda local está diseñada para funcionar sin internet.",
+                color = SettingsMuted,
+                fontSize = 12.sp,
+                lineHeight = 19.sp
+            )
+
+            Spacer(Modifier.height(14.dp))
+
+            options.forEach { (mode, title, description) ->
+                val selected = selectedMode == mode
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp)
+                        .background(
+                            if (selected) SettingsCyan.copy(alpha = 0.16f)
+                            else Color.Transparent,
+                            RoundedCornerShape(12.dp)
+                        )
+                        .border(
+                            1.dp,
+                            if (selected) SettingsCyan else SettingsLine,
+                            RoundedCornerShape(12.dp)
+                        )
+                        .clickable {
+                            NexoPreferences.setDeviceDiscoveryMode(context, mode)
+                            selectedMode = mode
+                        }
+                        .padding(horizontal = 14.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            title,
+                            color = SettingsWhite,
+                            fontSize = 14.sp,
+                            fontWeight = if (selected) {
+                                FontWeight.SemiBold
+                            } else {
+                                FontWeight.Normal
+                            }
+                        )
+
+                        Spacer(Modifier.height(4.dp))
+
+                        Text(
+                            description,
+                            color = SettingsMuted,
+                            fontSize = 11.sp,
+                            lineHeight = 17.sp
+                        )
+                    }
+
+                    Spacer(Modifier.width(10.dp))
+
+                    Text(
+                        if (selected) "✓" else "○",
+                        color = if (selected) SettingsCyan else SettingsMuted,
+                        fontSize = 18.sp
+                    )
+                }
+            }
+        }
     }
 }

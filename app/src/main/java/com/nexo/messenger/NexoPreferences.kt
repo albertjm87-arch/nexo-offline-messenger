@@ -10,6 +10,9 @@ object NexoPreferences {
     private const val KEY_APPEARANCE_MODE = "appearance_mode"
     private const val KEY_DEFERRED_MESSAGE_TTL = "deferred_message_ttl"
     private const val KEY_AUTO_ARCHIVE_DELAY = "auto_archive_delay"
+    private const val KEY_DEVICE_DISCOVERY_MODE = "device_discovery_mode"
+    const val DEVICE_DISCOVERY_MANUAL = "manual"
+    const val DEVICE_DISCOVERY_AUTOMATIC = "automatic"
     const val NEVER_AUTO_ARCHIVE = 0L
     const val DEFAULT_AUTO_ARCHIVE_DELAY = 24L * 60 * 60 * 1000
     const val NO_EXPIRATION = 0L
@@ -31,6 +34,29 @@ object NexoPreferences {
             PREFS_NAME,
             Context.MODE_PRIVATE
         )
+
+    fun getDeviceDiscoveryMode(context: Context): String {
+        return when (
+            preferences(context).getString(
+                KEY_DEVICE_DISCOVERY_MODE,
+                DEVICE_DISCOVERY_MANUAL
+            )
+        ) {
+            DEVICE_DISCOVERY_AUTOMATIC -> DEVICE_DISCOVERY_AUTOMATIC
+            else -> DEVICE_DISCOVERY_MANUAL
+        }
+    }
+
+    fun setDeviceDiscoveryMode(context: Context, mode: String) {
+        require(
+            mode == DEVICE_DISCOVERY_MANUAL ||
+                mode == DEVICE_DISCOVERY_AUTOMATIC
+        ) { "Modo de búsqueda no válido." }
+
+        preferences(context).edit()
+            .putString(KEY_DEVICE_DISCOVERY_MODE, mode)
+            .apply()
+    }
 
     fun getAppearanceMode(context: Context): String {
         val savedMode = preferences(context)

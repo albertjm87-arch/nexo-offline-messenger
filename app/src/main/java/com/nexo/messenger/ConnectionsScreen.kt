@@ -71,6 +71,123 @@ fun ConnectionsScreen(
     val palette = LocalNexoPalette.current
     var fingerprintInput by remember { mutableStateOf("") }
 
+    val bleDiscoveryManager = remember(context) {
+        NexoDeviceDiscoveryManager(context)
+    }
+    val wifiDiscoveryManager = remember(context) {
+        NexoWifiDirectDiscoveryManager(context)
+    }
+    var bleDiscoveredDevices by remember {
+        mutableStateOf<List<NexoDiscoveredDevice>>(emptyList())
+    }
+    var wifiDiscoveredDevices by remember {
+        mutableStateOf<List<NexoDiscoveredDevice>>(emptyList())
+    }
+    var bleDiscoveryStatus by remember { mutableStateOf("BLE: detenido.") }
+    var wifiDiscoveryStatus by remember { mutableStateOf("Wi-Fi Direct: detenido.") }
+    val discoveryStatus = "$bleDiscoveryStatus\n$wifiDiscoveryStatus"
+    var discoveryRunning by remember { mutableStateOf(false) }
+
+    val discoveredDevices = bleDiscoveredDevices + wifiDiscoveredDevices
+
+    val requiredDiscoveryPermissions = buildList {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            add(Manifest.permission.BLUETOOTH_SCAN)
+            add(Manifest.permission.BLUETOOTH_ADVERTISE)
+            add(Manifest.permission.BLUETOOTH_CONNECT)
+        } else {
+            add(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            add(Manifest.permission.NEARBY_WIFI_DEVICES)
+        } else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            add(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+    }.distinct().toTypedArray()
+
+    val beginDeviceDiscovery: () -> Unit = {
+        bleDiscoveredDevices = emptyList()
+        wifiDiscoveredDevices = emptyList()
+
+        bleDiscoveryManager.start(
+            onDevicesChanged = { bleDiscoveredDevices = it },
+            onStatusChanged = {
+                bleDiscoveryStatus = "BLE: $it"
+                discoveryRunning =
+                    bleDiscoveryManager.isActive || wifiDiscoveryManager.isActive
+            }
+        )
+        wifiDiscoveryManager.start(
+            onDevicesChanged = { wifiDiscoveredDevices = it },
+            onStatusChanged = {
+                wifiDiscoveryStatus = "Wi-Fi Direct: $it"
+                discoveryRunning =
+                    bleDiscoveryManager.isActive || wifiDiscoveryManager.isActive
+            }
+        )
+        discoveryRunning = bleDiscoveryManager.isActive || wifiDiscoveryManager.isActive
+
+    }
+
+    val discoveryPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ ->
+        val allPermissionsGranted = requiredDiscoveryPermissions.all { permission ->
+            context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+        }
+
+        if (allPermissionsGranted) {
+            beginDeviceDiscovery()
+        } else {
+            bleDiscoveryManager.stop()
+            wifiDiscoveryManager.stop()
+            bleDiscoveredDevices = emptyList()
+            wifiDiscoveredDevices = emptyList()
+            discoveryRunning = false
+            bleDiscoveryStatus = "BLE: se necesitan permisos de dispositivos cercanos."
+            wifiDiscoveryStatus = "Wi-Fi Direct: se necesitan permisos de dispositivos cercanos."
+        }
+    }
+
+    fun requestOrStartDeviceDiscovery() {
+        val missingPermissions = requiredDiscoveryPermissions.filter { permission ->
+            context.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED
+        }
+
+        if (missingPermissions.isEmpty()) {
+            beginDeviceDiscovery()
+        } else {
+            discoveryPermissionLauncher.launch(missingPermissions.toTypedArray())
+        }
+    }
+
+    fun stopDeviceDiscovery() {
+        bleDiscoveryManager.stop()
+        wifiDiscoveryManager.stop()
+        bleDiscoveredDevices = emptyList()
+        wifiDiscoveredDevices = emptyList()
+        discoveryRunning = false
+        bleDiscoveryStatus = "BLE: detenido."
+        wifiDiscoveryStatus = "Wi-Fi Direct: detenido."
+    }
+
+    DisposableEffect(bleDiscoveryManager, wifiDiscoveryManager) {
+        onDispose {
+            bleDiscoveryManager.stop()
+            wifiDiscoveryManager.stop()
+        }
+    }
+
+    LaunchedEffect(context) {
+        if (
+            NexoPreferences.getDeviceDiscoveryMode(context) ==
+            NexoPreferences.DEVICE_DISCOVERY_AUTOMATIC
+        ) {
+            requestOrStartDeviceDiscovery()
+        }
+    }
+
     LaunchedEffect(context) {
         try {
             identity = withContext(Dispatchers.IO) {
@@ -267,6 +384,82 @@ fun ConnectionsScreen(
                     ) {
                         Text("Escanear código QR")
                     }
+                }
+            }
+        }
+
+        item {
+            GlassPanel(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        "Dispositivos cercanos",
+                        color = palette.text,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(discoveryStatus, color = palette.mutedText)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { requestOrStartDeviceDiscovery() },
+                            enabled = !discoveryRunning,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Buscar dispositivos")
+                        }
+                        OutlinedButton(
+                            onClick = { stopDeviceDiscovery() },
+                            enabled = discoveryRunning,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Detener")
+                        }
+                    }
+                    if (discoveredDevices.isEmpty()) {
+                        Text(
+                            "Todavía no se han encontrado dispositivos NEXO.",
+                            color = palette.mutedText
+                        )
+                    }
+                }
+            }
+        }
+
+        items(
+            discoveredDevices,
+            key = { "${it.transport}:${it.id}" }
+        ) { device ->
+            GlassPanel(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        device.displayName,
+                        color = palette.text,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        if (device.transport == NexoDiscoveryTransport.BLUETOOTH_LE) {
+                            "Detectado mediante Bluetooth LE"
+                        } else {
+                            "Detectado mediante Wi-Fi Direct"
+                        },
+                        color = palette.mutedText
+                    )
+                    Text(
+                        "Para asociarlo, utiliza el código QR y verifica la huella.",
+                        color = palette.mutedText
+                    )
                 }
             }
         }
